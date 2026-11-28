@@ -17,7 +17,7 @@
     # it, and vogix's inputs follow mynixos's as mynixos sets them, so the lock
     # keeps one nixpkgs and one home-manager.
     vogix = {
-      url = "github:i-am-logger/vogix/9fe5be6a2d320cea50fafc68248d9556945aa57a";
+      url = "github:i-am-logger/vogix/fc1332a109a6fc3ba44a4e0a0ba16e20171f1fbd";
       inputs = {
         nixpkgs.follows = "mynixos/nixpkgs";
         home-manager.follows = "mynixos/home-manager";
@@ -50,8 +50,31 @@
       inherit (nixpkgs) lib;
       pkgs = import nixpkgs { system = "x86_64-linux"; };
       # The flake's own checks, each a function of its data (checks/*.nix).
-      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" ]
+      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" ]
         (n: pkgs.callPackage (./checks + "/${n}.nix") { });
+      # A minimal mynixos host (mynixos tests/lib.nix's recipe) with one extra
+      # module, evaluated: its config.
+      evalHost = m: (nixpkgs.lib.nixosSystem {
+        specialArgs = {
+          inputs = mynixos.inputs;
+          self = mynixos;
+          inherit (mynixos.inputs) disko impermanence vogix lanzaboote sops-nix;
+        };
+        modules = [
+          mynixos.nixosModules.default
+          mynixos.inputs.home-manager.nixosModules.home-manager
+          mynixos.inputs.sops-nix.nixosModules.sops
+          {
+            boot.loader.grub.devices = [ "nodev" ];
+            fileSystems."/" = { device = "tmpfs"; fsType = "tmpfs"; };
+            system.stateVersion = "24.11";
+            users.allowNoPasswordLogin = true;
+            nixpkgs.hostPlatform = "x86_64-linux";
+            home-manager.sharedModules = [{ home.stateVersion = "24.11"; }];
+          }
+          m
+        ];
+      }).config;
       # A host's persisted directories for logger, as paths under ~.
       persistedDirs = c: lib.concatMap
         (p: map (d: d.directory) (p.users.logger.directories or [ ]))
@@ -212,6 +235,14 @@
             if b == null then { } else b.layout or { };
         };
 
+        # vogix's `display export-nix` output, from vogix's own fixture, is a
+        # mynixos display config that resolves back to itself; a bad key and an
+        # out-of-range value are refused (D1X-b; no mynixos edit).
+        display-export-nix = check.display-export-nix {
+          fixture = self.inputs.vogix.packages.x86_64-linux.vogix-export-nix-fixture or null;
+          inherit evalHost;
+        };
+
         # Every check above fails in its own build, never at evaluation, which
         # would stop `nix flake check` before the rest report. Each case gives a
         # check data that must fail it (checks/fail-in-build.nix).
@@ -234,6 +265,7 @@
             hosts = { };
           };
           trusted-users = check.trusted-users { host = "fixture"; trusted = [ "root" "@wheel" ]; };
+          display-export-nix = check.display-export-nix { fixture = null; inherit evalHost; };
           monitor-one-writer = check.monitor-one-writer { host = "fixture"; lua = ""; output = "x"; };
           claude-projects-binds = check.claude-projects-binds { home = "/home/x"; accounts = [ "a1" ]; mounts = [ ]; services = { }; hmRequires = [ ]; };
           instructions-size = import ./checks/instructions-size.nix { inherit (pkgs) runCommand; } {
