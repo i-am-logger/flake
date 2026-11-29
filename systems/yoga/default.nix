@@ -424,6 +424,8 @@ mynixos.lib.mkSystem {
       # the browser; the resulting token, queue and settings live in
       # ~/.local/share/qobine, which the app option registers with impermanence.
       users.logger.apps.media.players.qobine.enable = true;
+      # cargo-gc wraps Cargo and removes target-dir units no recent run used (CG2f).
+      users.logger.apps.dev.tools.cargo-gc.enable = true;
 
       # The Lua config engine, mynixos's default since 0.28 and the only one
       # Hyprland ≥0.57 accepts; stated here as the host's own fact.

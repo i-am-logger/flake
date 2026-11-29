@@ -282,6 +282,8 @@ mynixos.lib.mkSystem {
       # The status line records each account's rate limits into its own
       # folder's usage-latest.json, which account-balance reads.
       users.logger.apps.ai.tools.claude-code.usageRecord.enable = true;
+      # cargo-gc wraps Cargo and removes target-dir units no recent run used (CG2f).
+      users.logger.apps.dev.tools.cargo-gc.enable = true;
 
       # The Lua config engine. yoga flipped first and it has held, so this host
       # starts there rather than migrating later.
