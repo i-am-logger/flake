@@ -447,8 +447,6 @@ mynixos.lib.mkSystem {
   # went with it. Rollback is `git revert`, not a flag.
   extraModules = [
     ../nix-trust.nix # Nix trusts root only (S2a)
-    # The bind-mount prep runs in early boot (BR1b); goes at BR1c's bump.
-    (import ../bind-prep-order.nix { inherit mynixos; user = "logger"; })
 
     # DDR5 modules on this build carry addressable RGB (ENE controllers). DRAM RGB
     # is its own hardware -- it travels with the sticks, independent of the board

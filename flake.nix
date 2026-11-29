@@ -185,8 +185,9 @@
         # four shared entries to ~/.claude. The expected list is written here,
         # apart from the host's, so a dropped or missing account fails.
         claude-accounts = check.claude-accounts {
-          expected = [ "cdev1" "cdev2" "cdev3" "cdev5" "cdev6" "cdev7" ]
-            ++ map (n: "aether5d-cdev${toString n}") (lib.range 1 10);
+          expected = [ "cdev1" "cdev2" "cdev3" "cdev5" "cdev6" ];
+          retired = [ "cdev7" ] ++ map (n: "aether5d-cdev${toString n}") (lib.range 1 10);
+          hostRetired = self.nixosConfigurations.ads-dev1.config.my.users.logger.apps.ai.tools.claude-code.retiredAccounts or null;
           dirs = persistedDirs self.nixosConfigurations.ads-dev1.config;
           step = self.nixosConfigurations.ads-dev1.config.home-manager.users.logger.home.activation.claudeAccounts.data or "";
         };
@@ -262,6 +263,8 @@
           };
           claude-accounts = check.claude-accounts {
             expected = [ "fixture" ];
+            retired = [ ];
+            hostRetired = [ ];
             dirs = [ ];
             step = "";
           };

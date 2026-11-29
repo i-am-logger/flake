@@ -27,7 +27,7 @@ spawn() { # <pidfile> <cwd> <config-dir|->: as the stub's own spawn
     sleep 600 & echo $! >"$pf"; wait ) </dev/null >/dev/null 2>&1 &
   until [ -s "$pf" ]; do sleep 0.05; done
 }
-dirof() { [ "$1" = default ] && echo - || echo "$HOME/.claude-$1"; }
+dirof() { [ "$1" = default ] && echo - || echo "$HOME/.claude/accounts/$1"; }
 
 world() { # <name> <session[:stopped]>...: a new HOME and stub; the first session is herdr's default
   export HOME=$W/$1/home HERDR_STUB_DIR=$W/$1/stub; shift
@@ -45,7 +45,7 @@ world() { # <name> <session[:stopped]>...: a new HOME and stub; the first sessio
   local t a s first=true
   t=$(jq -n --arg w "$W/proj" '{projects: {($w): {hasTrustDialogAccepted: true}}}')
   echo "$t" >"$HOME/.claude.json"
-  for a in cdev1 cdev2 cdev3 cdev5 cdev6 cdev9; do mkdir -p "$HOME/.claude-$a"; echo "$t" >"$HOME/.claude-$a/.claude.json"; done
+  for a in cdev1 cdev2 cdev3 cdev5 cdev6 cdev9; do mkdir -p "$HOME/.claude/accounts/$a"; echo "$t" >"$HOME/.claude/accounts/$a/.claude.json"; done
   for s in "$@"; do
     jq -nc --arg n "${s%%:*}" --argjson r "$([ "${s#*:}" = stopped ] && echo false || echo true)" --argjson d $first \
       '{name: $n, running: $r, default: $d}'; first=false
@@ -139,7 +139,7 @@ ledger_lines() {
 }
 flags_kept() {
   local sid; sid=$(awk '$2 == "s2/p1" { print $7 }' <<<"$resumes" | tail -1)
-  grep -qxF "CLAUDE_CONFIG_DIR=$HOME/.claude-cdev3 claude --resume $sid -n beta --effort ultracode --autocompact 100000" <<<"$launched" &&
+  grep -qxF "CLAUDE_CONFIG_DIR=$HOME/.claude/accounts/cdev3 claude --resume $sid -n beta --effort ultracode --autocompact 100000" <<<"$launched" &&
     ! grep -q OLD <<<"$launched"
 }
 history_appended() { [ "$(grep -c . <<<"$hist")" = 7 ] && grep -q "^default	10	" <<<"$hist"; }
@@ -174,7 +174,7 @@ tsv cdev1 30 100 10  cdev2 50 40 10  cdev3 80 5 10  cdev4 95 100 10  cdev5 95 10
 p_hyst=$(bal plan)
 tsv cdev1 30 100 10  cdev2 50 5 180  cdev3 90 5 10  cdev4 95 100 10  cdev5 95 100 10  cdev6 95 100 10
 jq -n --argjson s "$NOW" --argjson r "$(at_hour 50)" '{saved_at: $s, rate_limits: {seven_day: {used_percentage: 0, resets_at: $r}}}' \
-  >"$HOME/.claude-cdev3/usage-latest.json"
+  >"$HOME/.claude/accounts/cdev3/usage-latest.json"
 p_stale=$(bal plan)
 show p_pick p_hyst p_stale
 check "pick: source cdev1 (30%, 100 h, rate 0.7) moves; cdev3 (80%, 5 h, rate 4) stays" is "$p_pick" "q/p1 one cdev1 cdev2"
@@ -264,7 +264,7 @@ pane b p1 one default
 pane b p2 two default
 pane b p3 three default
 tsv cdev1 10 10 10  cdev2 20 10 10  cdev3 30 10 10  cdev4 95 100 10  cdev5 95 100 10  cdev6 95 100 10
-printf '%s\n' "$HOME/.claude-cdev1" "$HOME/.claude-cdev2" >"$HERDR_STUB_DIR/fail-dirs"
+printf '%s\n' "$HOME/.claude/accounts/cdev1" "$HOME/.claude/accounts/cdev2" >"$HERDR_STUB_DIR/fail-dirs"
 b_plan=$(bal plan)
 b_apply=$(bal apply)
 b_ledger=$(cat "$ACCOUNT_BALANCE_LEDGER_DIR/account-moves.tsv" 2>/dev/null)

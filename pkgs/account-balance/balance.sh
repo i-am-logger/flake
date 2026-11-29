@@ -11,7 +11,7 @@
 #   account-balance pause <set_by> <hours> <reason> | unpause
 #
 # Config is data written by the flake (ACCOUNT_BALANCE_CONFIG, JSON): pools of accounts, thresholds, and the
-# held herdr sessions. An account is `default` (~/.claude, CLAUDE_CONFIG_DIR unset) or a name N (~/.claude-N).
+# held herdr sessions. An account is `default` (~/.claude, CLAUDE_CONFIG_DIR unset) or a name N (~/.claude/accounts/N, decision 0251).
 # Usage is read from ledger/accounts.tsv (account, week%, reset text, read_at; cdev4 there is `default`), and
 # a pool member's <folder>/usage-latest.json overrides its row when its saved_at is newer. Moves stay inside
 # one pool, and only pool members are sources or targets.
@@ -95,8 +95,9 @@ sessions() { herdr session list --json </dev/null 2>/dev/null 9>&- | jq -r '.ses
 # callers read loops from it) and so is the lock's fd 9, so nothing herdr starts can hold the lock.
 hs() { local s=$1; shift; herdr --session "$s" "$@" </dev/null 9>&-; }
 
-cfgdir() { [ "$1" = default ] && echo "$HOME/.claude" || echo "$HOME/.claude-$1"; }
-acct_of_dir() { case ${1%/} in "$HOME/.claude"|"") echo default ;; *) echo "${1##*/.claude-}" ;; esac; }
+cfgdir() { [ "$1" = default ] && echo "$HOME/.claude" || echo "$HOME/.claude/accounts/$1"; }
+# A session started before decision 0251's move still has ~/.claude-N: both name N.
+acct_of_dir() { case ${1%/} in "$HOME/.claude"|"") echo default ;; */.claude/accounts/*) echo "${1##*/.claude/accounts/}" ;; *) echo "${1##*/.claude-}" ;; esac; }
 # The launch prefix for an account. `default` means NO CLAUDE_CONFIG_DIR: setting it to ~/.claude makes Claude
 # read ~/.claude/.claude.json instead of ~/.claude.json.
 launch_env() { [ "$1" = default ] && echo "env -u CLAUDE_CONFIG_DIR" || echo "CLAUDE_CONFIG_DIR=$(cfgdir "$1")"; }

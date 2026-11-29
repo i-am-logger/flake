@@ -254,20 +254,19 @@ mynixos.lib.mkSystem {
       users.logger.input.inputMethod.type = "fcitx5";
       # fleetd wakes on new fleet mail at once instead of on its 300 s round.
       users.logger.apps.ai.tools.claude-code.fleetWake.enable = true;
-      # The Claude accounts this host runs sessions under, each with its own
-      # persisted ~/.claude-<name>. This host's list, not every host's.
-      # Each account's projects folder is a bind of ~/.claude/projects, not a
-      # symlink (decision 0209; mynixos's mode since 3922439, row BM3). Retire
-      # an account by removing it here and switching: the bind stops first.
+      # The Claude accounts this host runs sessions under. Each lives at
+      # ~/.claude/accounts/<name>, inside the persisted ~/.claude (decision
+      # 0251), and its projects folder is a bind of ~/.claude/projects
+      # (0209/0248). Retire an account by moving it to retiredAccounts: at the
+      # next boot mynixos archives its folder under ~/.claude/archive/accounts
+      # (never deleted). Change these with `nixos-rebuild boot`, never a live
+      # switch, which would unmount folders under running sessions.
       users.logger.apps.ai.tools.claude-code.accountProjects = "bind-mount";
-      users.logger.apps.ai.tools.claude-code.accounts = [
-        "cdev1"
-        "cdev2"
-        "cdev3"
-        # Kept for now and dropped soon (owner, decision 0188: "i can can
-        # cdev5-7 for now but id want to get rid of them soon").
-        "cdev5"
-        "cdev6"
+      users.logger.apps.ai.tools.claude-code.accounts = [ "cdev1" "cdev2" "cdev3" "cdev5" "cdev6" ];
+      users.logger.apps.ai.tools.claude-code.retiredAccounts = [
+        # The owner, decision 0188: "i can can cdev5-7 for now but id want to
+        # get rid of them soon"; cdev7 goes now (0251). The aether5d accounts
+        # were held for the Mac and never ran here.
         "cdev7"
         "aether5d-cdev1"
         "aether5d-cdev2"
@@ -322,8 +321,6 @@ mynixos.lib.mkSystem {
 
   extraModules = [
     ../nix-trust.nix # Nix trusts root only (S2a)
-    # The bind-mount prep runs in early boot (BR1b); goes at BR1c's bump.
-    (import ../bind-prep-order.nix { inherit mynixos; user = "logger"; })
     # This flake's claude-code and herdr in place of nixpkgs'. Overlays are
     # applied per host in this repo rather than globally in flake.nix.
     (_: {

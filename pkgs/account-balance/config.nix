@@ -1,7 +1,7 @@
 # account-balance's config: data, written to JSON and baked into the wrapper.
 #
-# An account is `default` (~/.claude with CLAUDE_CONFIG_DIR unset) or a name N (~/.claude-N). In
-# ledger/accounts.tsv `cdev4` IS `default`: there is no ~/.claude-cdev4. Moves stay inside one pool.
+# An account is `default` (~/.claude with CLAUDE_CONFIG_DIR unset) or a name N (~/.claude/accounts/N, 0251). In
+# ledger/accounts.tsv `cdev4` IS `default`: there is no ~/.claude/accounts/cdev4. Moves stay inside one pool.
 {
   # Each team's home accounts are head's: [teams.<team>].accounts in
   # ~/Code/logger/team-roles.toml (the registry), not here.
