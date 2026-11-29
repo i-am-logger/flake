@@ -17,7 +17,7 @@
     # it, and vogix's inputs follow mynixos's as mynixos sets them, so the lock
     # keeps one nixpkgs and one home-manager.
     vogix = {
-      url = "github:i-am-logger/vogix/fc1332a109a6fc3ba44a4e0a0ba16e20171f1fbd";
+      url = "github:i-am-logger/vogix/1ef808f71fd5442059ff0fae6cbc037b33316ef9";
       inputs = {
         nixpkgs.follows = "mynixos/nixpkgs";
         home-manager.follows = "mynixos/home-manager";
@@ -50,7 +50,7 @@
       inherit (nixpkgs) lib;
       pkgs = import nixpkgs { system = "x86_64-linux"; };
       # The flake's own checks, each a function of its data (checks/*.nix).
-      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" "boot-order" "data-disk" "home-package" ]
+      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" "boot-order" "data-disk" "home-package" "desktop-p0" ]
         (n: pkgs.callPackage (./checks + "/${n}.nix") { });
       # A minimal mynixos host (mynixos tests/lib.nix's recipe) with one extra
       # module, evaluated: its config.
@@ -262,6 +262,22 @@
           uuid = "370f83d6-d4e4-4a48-ab7f-b739ba02d6ff";
         };
 
+        # LD3: ads-dev1's P0 generation (decisions 0276/0279).
+        desktop-p0-ads-dev1 =
+          let c = self.nixosConfigurations.ads-dev1.config; in
+          check.desktop-p0 {
+            host = "ads-dev1";
+            perf = c.my.performance or { };
+            theme = c.home-manager.users.logger.programs.vogix.appearance.theme or null;
+            expect = {
+              allowedCPUs = "0-7,64-71";
+              dataUuid = "370f83d6-d4e4-4a48-ab7f-b739ba02d6ff";
+              maxMebibytes = 256;
+              buildPaths = [ "/home/logger/Code/logger/.build" ];
+              theme = "aware";
+            };
+          };
+
         # Every check above fails in its own build, never at evaluation, which
         # would stop `nix flake check` before the rest report. Each case gives a
         # check data that must fail it (checks/fail-in-build.nix).
@@ -286,6 +302,7 @@
             hosts = { };
           };
           trusted-users = check.trusted-users { host = "fixture"; trusted = [ "root" "@wheel" ]; };
+          desktop-p0 = check.desktop-p0 { host = "fixture"; perf = { }; theme = null; expect = { allowedCPUs = "0"; dataUuid = "u"; maxMebibytes = 1; buildPaths = [ ]; theme = "aware"; }; };
           home-package = check.home-package { host = "fixture"; name = "x"; packages = [ ]; };
           data-disk = check.data-disk { host = "fixture"; fileSystems = { }; where = "/x"; uuid = "u"; };
           boot-order = check.boot-order { host = "fixture"; mounts = [{ where = "/x"; wantedBy = [ "local-fs.target" ]; after = [ "prep.service" ]; }]; services.prep = { }; };

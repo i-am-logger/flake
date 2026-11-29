@@ -385,11 +385,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795929547,
-        "narHash": "sha256-Mk2p1MdrJ3krgTY9qiOtA2SLeiAAx8eZRE5ypPtcrws=",
+        "lastModified": 1795945007,
+        "narHash": "sha256-DDEUXxMayVJeG1DFm6LOV7Ld2yrZpD49/8JEvIyYRRQ=",
         "owner": "i-am-logger",
         "repo": "mynixos",
-        "rev": "9b45706fd9c108bb2e62a93969d3ad1839e4fc15",
+        "rev": "b9bd14cb6e2a3a5ffeb5b025a624d6d526159f6e",
         "type": "github"
       },
       "original": {
@@ -759,33 +759,33 @@
         "vogix16-themes": "vogix16-themes"
       },
       "locked": {
-        "lastModified": 1795901146,
-        "narHash": "sha256-KDvbNGFtRPtg/qIaGKf++n/fcb2404quMmeBAYxDPfo=",
+        "lastModified": 1795946028,
+        "narHash": "sha256-yDv9H2iwlb1EIeR3+U7sBczHKLqCeFqCd/H+Yv+4OEo=",
         "owner": "i-am-logger",
         "repo": "vogix",
-        "rev": "fc1332a109a6fc3ba44a4e0a0ba16e20171f1fbd",
+        "rev": "1ef808f71fd5442059ff0fae6cbc037b33316ef9",
         "type": "github"
       },
       "original": {
         "owner": "i-am-logger",
         "repo": "vogix",
-        "rev": "fc1332a109a6fc3ba44a4e0a0ba16e20171f1fbd",
+        "rev": "1ef808f71fd5442059ff0fae6cbc037b33316ef9",
         "type": "github"
       }
     },
     "vogix16-themes": {
       "flake": false,
       "locked": {
-        "lastModified": 1795851130,
-        "narHash": "sha256-nzOSReiK1DfckmzTbOR2Gw4hlHQqaitC6IQezOSprNY=",
+        "lastModified": 1795944596,
+        "narHash": "sha256-RPrQoYUf4lL5sKCaTjn4skNp3U5j6NqL1enjiqvLkgw=",
         "owner": "i-am-logger",
         "repo": "vogix-design-system",
-        "rev": "bcbddd2ee535e7bba766c4710a861cdd2076f430",
+        "rev": "618ae85ad751f58ceb0144d619647ee3478d5493",
         "type": "github"
       },
       "original": {
         "owner": "i-am-logger",
-        "ref": "v1.0.0-unstable.6",
+        "ref": "v1.0.0-unstable.8",
         "repo": "vogix-design-system",
         "type": "github"
       }

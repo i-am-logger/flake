@@ -228,6 +228,20 @@ mynixos.lib.mkSystem {
       # MemoryMax of the user runs.slice releasable's runs share (no swap,
       # outside systemd-oomd): 128G of this host's 187 GiB.
       performance.runs.budget = "128G";
+      # The P0 generation (LD3, decisions 0276): the desktop's login scopes and
+      # desktop.slice run on CCD 0 (0-7 and their SMT siblings 64-71) at top
+      # weight, builds at idle weight; the data disk holds at most 256 MiB dirty
+      # (the architect's figure) so its backlog can't stall every sync(); and
+      # builds and VM tests write only under the declared build path.
+      performance.desktop = {
+        enable = true;
+        allowedCPUs = "0-7,64-71";
+      };
+      performance.writebackLimits = [{
+        filesystemUuid = "370f83d6-d4e4-4a48-ab7f-b739ba02d6ff";
+        maxMebibytes = 256;
+      }];
+      performance.buildPaths = [ "/home/logger/Code/logger/.build" ];
 
       storage.impermanence = {
         enable = true;
@@ -251,6 +265,9 @@ mynixos.lib.mkSystem {
       ];
 
       users.logger.apps.media.players.qobine.enable = true;
+      # vogix's aware theme is the owner's default (decisions/0279, replacing
+      # air); mynixos hands it to programs.vogix.appearance.theme.
+      users.logger.theming.vogix.theme = "aware";
       users.logger.input.inputMethod.type = "fcitx5";
       # fleetd wakes on new fleet mail at once instead of on its 300 s round.
       users.logger.apps.ai.tools.claude-code.fleetWake.enable = true;
