@@ -50,7 +50,7 @@
       inherit (nixpkgs) lib;
       pkgs = import nixpkgs { system = "x86_64-linux"; };
       # The flake's own checks, each a function of its data (checks/*.nix).
-      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" "boot-order" ]
+      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" "boot-order" "data-disk" ]
         (n: pkgs.callPackage (./checks + "/${n}.nix") { });
       # A minimal mynixos host (mynixos tests/lib.nix's recipe) with one extra
       # module, evaluated: its config.
@@ -251,6 +251,14 @@
           inherit evalHost;
         };
 
+        # The owner's 32 TB data disk on ads-dev1 (DATA1).
+        data-disk-ads-dev1 = check.data-disk {
+          host = "ads-dev1";
+          inherit (self.nixosConfigurations.ads-dev1.config) fileSystems;
+          where = "/home/logger/data";
+          uuid = "370f83d6-d4e4-4a48-ab7f-b739ba02d6ff";
+        };
+
         # Every check above fails in its own build, never at evaluation, which
         # would stop `nix flake check` before the rest report. Each case gives a
         # check data that must fail it (checks/fail-in-build.nix).
@@ -275,6 +283,7 @@
             hosts = { };
           };
           trusted-users = check.trusted-users { host = "fixture"; trusted = [ "root" "@wheel" ]; };
+          data-disk = check.data-disk { host = "fixture"; fileSystems = { }; where = "/x"; uuid = "u"; };
           boot-order = check.boot-order { host = "fixture"; mounts = [{ where = "/x"; wantedBy = [ "local-fs.target" ]; after = [ "prep.service" ]; }]; services.prep = { }; };
           display-export-nix = check.display-export-nix { fixture = null; inherit evalHost; };
           monitor-one-writer = check.monitor-one-writer { host = "fixture"; lua = ""; output = "x"; };

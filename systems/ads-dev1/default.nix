@@ -321,6 +321,17 @@ mynixos.lib.mkSystem {
 
   extraModules = [
     ../nix-trust.nix # Nix trusts root only (S2a)
+    # The owner's 32 TB data disk (DATA1, 2026-11-29), mounted by its btrfs
+    # UUID (label "data"). noatime; nofail, so the host boots without it; and
+    # no compress option (the owner: "i don't think zstd is good for llm
+    # models"). Nobody formats, writes to or reads the disk from here.
+    {
+      fileSystems."/home/logger/data" = {
+        device = "/dev/disk/by-uuid/370f83d6-d4e4-4a48-ab7f-b739ba02d6ff";
+        fsType = "btrfs";
+        options = [ "noatime" "nofail" ];
+      };
+    }
     # This flake's claude-code and herdr in place of nixpkgs'. Overlays are
     # applied per host in this repo rather than globally in flake.nix.
     (_: {
