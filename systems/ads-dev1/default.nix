@@ -322,6 +322,8 @@ mynixos.lib.mkSystem {
 
   extraModules = [
     ../nix-trust.nix # Nix trusts root only (S2a)
+    # The bind-mount prep runs in early boot (BR1b); goes at BR1c's bump.
+    (import ../bind-prep-order.nix { inherit mynixos; user = "logger"; })
     # This flake's claude-code and herdr in place of nixpkgs'. Overlays are
     # applied per host in this repo rather than globally in flake.nix.
     (_: {

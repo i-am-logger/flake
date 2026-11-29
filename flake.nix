@@ -50,7 +50,7 @@
       inherit (nixpkgs) lib;
       pkgs = import nixpkgs { system = "x86_64-linux"; };
       # The flake's own checks, each a function of its data (checks/*.nix).
-      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" ]
+      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" "boot-order" ]
         (n: pkgs.callPackage (./checks + "/${n}.nix") { });
       # A minimal mynixos host (mynixos tests/lib.nix's recipe) with one extra
       # module, evaluated: its config.
@@ -211,6 +211,13 @@
       # to every host by the owner's yes via lead-myoslabs, 2026-11-28).
       // lib.genAttrs' [ "yoga" "ads-dev1" "skyspy-dev" ] (h: lib.nameValuePair "trusted-users-${h}"
         (check.trusted-users { host = h; trusted = self.nixosConfigurations.${h}.config.nix.settings.trusted-users; }))
+      # No boot ordering cycle through local-fs.target on any NixOS host
+      # (decisions/0248; the ads-dev1 gen 49 regression, BR1b).
+      // lib.genAttrs' [ "yoga" "ads-dev1" "skyspy-dev" ] (h: lib.nameValuePair "boot-order-${h}"
+        (
+          let c = self.nixosConfigurations.${h}.config; in
+          check.boot-order { host = h; mounts = c.systemd.mounts; services = c.systemd.services; }
+        ))
       // {
 
         # ads-dev1's account binds (decision 0209), from mynixos (row BM3).
@@ -265,6 +272,7 @@
             hosts = { };
           };
           trusted-users = check.trusted-users { host = "fixture"; trusted = [ "root" "@wheel" ]; };
+          boot-order = check.boot-order { host = "fixture"; mounts = [{ where = "/x"; wantedBy = [ "local-fs.target" ]; after = [ "prep.service" ]; }]; services.prep = { }; };
           display-export-nix = check.display-export-nix { fixture = null; inherit evalHost; };
           monitor-one-writer = check.monitor-one-writer { host = "fixture"; lua = ""; output = "x"; };
           claude-projects-binds = check.claude-projects-binds { home = "/home/x"; accounts = [ "a1" ]; mounts = [ ]; services = { }; hmRequires = [ ]; };
