@@ -293,6 +293,9 @@
             };
           };
 
+        # boot-vm's verdict on fixture reports: red unless state running (BR1m).
+        boot-vm-verdict = pkgs.callPackage ./checks/boot-vm-verdict.nix { };
+
         # Every check above fails in its own build, never at evaluation, which
         # would stop `nix flake check` before the rest report. Each case gives a
         # check data that must fail it (checks/fail-in-build.nix).

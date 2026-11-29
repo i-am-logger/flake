@@ -73,14 +73,6 @@ runCommand "boot-vm-${host}" { requiredSystemFeatures = [ "kvm" "nixos-test" ]; 
   timeout ${toString timeoutSec} ${vm}/bin/run-*-vm > console.log 2>&1 || true
   grep -a 'BOOT-REPORT' console.log | tr -d '\r' | sed 's/^.*BOOT-REPORT/BOOT-REPORT/' > report || true
   cat report
-  fail=0
-  grep -q 'BOOT-REPORT done' report || { echo "FAIL  ${host}: the VM never reported (${toString timeoutSec}s)"; tail -30 console.log; fail=1; }
-  if grep -q 'BOOT-REPORT state starting' report; then echo "FAIL  ${host}: boot's job queue never emptied (state starting)"; fail=1; fi
-  grep -q 'BOOT-REPORT cycles 0$' report || { echo "FAIL  ${host}: an ordering cycle at boot"; fail=1; }
-  grep -q 'BOOT-REPORT local-fs active' report || { echo "FAIL  ${host}: local-fs.target not active"; fail=1; }
-  grep -q 'BOOT-REPORT home-manager active' report || { echo "FAIL  ${host}: home-manager-${user} not active"; fail=1; }
-  if grep -q 'BOOT-REPORT bind .* missing' report; then echo "FAIL  ${host}: a projects bind is missing"; fail=1; fi
-  if grep -q '^BOOT-REPORT failed ' report; then echo "FAIL  ${host}: failed units: $(grep '^BOOT-REPORT failed ' report | cut -d' ' -f3 | tr '\n' ' ')"; fail=1; fi
-  [ $fail = 0 ] || exit 1
+  bash ${./boot-vm-verdict.sh} report ${host} ${user} || { tail -30 console.log; exit 1; }
   echo "PASS  boot-vm: ${host} boots: no ordering cycle, local-fs and home-manager-${user} active, ${toString (lib.length accounts)} binds, no failed unit" | tee "$out"
 ''
