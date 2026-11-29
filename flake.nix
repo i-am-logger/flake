@@ -212,6 +212,21 @@
       # to every host by the owner's yes via lead-myoslabs, 2026-11-28).
       // lib.genAttrs' [ "yoga" "ads-dev1" "skyspy-dev" ] (h: lib.nameValuePair "trusted-users-${h}"
         (check.trusted-users { host = h; trusted = self.nixosConfigurations.${h}.config.nix.settings.trusted-users; }))
+      # Each NixOS host booted in its own VM (BR1g, decisions/0248 Changes): red
+      # on an ordering cycle, an inactive local-fs or home-manager, a missing
+      # bind, or any failed unit. KVM; Nix's cache skips an unchanged host, and
+      # gate.sh builds these last, one at a time, at nice 19.
+      // lib.genAttrs' [ "ads-dev1" "yoga" "skyspy-dev" ] (h: lib.nameValuePair "boot-${h}"
+        (
+          let c = self.nixosConfigurations.${h}; in
+          pkgs.callPackage ./checks/boot-vm.nix { } {
+            host = h;
+            nixos = c;
+            user = "logger";
+            accounts = c.config.my.users.logger.apps.ai.tools.claude-code.accounts or [ ];
+            extraModules = lib.optional (h == "yoga") ./checks/fixtures/yoga-radicle-identity.nix;
+          }
+        ))
       # cargo-gc in the user's profile on ads-dev1 and yoga (CG2f).
       // lib.genAttrs' [ "ads-dev1" "yoga" ] (h: lib.nameValuePair "cargo-gc-${h}"
         (check.home-package { host = h; name = "cargo-gc"; packages = self.nixosConfigurations.${h}.config.home-manager.users.logger.home.packages; }))

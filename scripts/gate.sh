@@ -23,11 +23,15 @@ failed=()
   echo "-- checks"
   mapfile -t checks < <(nix eval --json "$root#checks.x86_64-linux" --apply builtins.attrNames 2>/dev/null | jq -r '.[]')
   [ ${#checks[@]} -gt 0 ] || { echo "FAIL  no checks found"; failed+=(checks); }
-  for c in "${checks[@]}"; do
-    if out=$("${cores[@]}" nix build --no-link --print-out-paths "$root#checks.x86_64-linux.$c" 2>&1); then
+  # VM boots (boot-*) last and one at a time, at the lowest priority
+  # (decisions/0248 Changes); every other check first.
+  for c in $(printf '%s\n' "${checks[@]}" | grep -v '^boot-') $(printf '%s\n' "${checks[@]}" | grep '^boot-'); do
+    run=("${cores[@]}"); jobs=()
+    case $c in boot-*) run=(nice -n 19 ionice -c3); jobs=(-j1); echo "      $c: Dirty+Writeback $(awk '/^(Dirty|Writeback):/{s+=$2} END{print int(s/1024)}' /proc/meminfo) MB" ;; esac
+    if out=$("${run[@]}" nix build "${jobs[@]}" --no-link --print-out-paths "$root#checks.x86_64-linux.$c" 2>&1); then
       echo "ok    $c"
     else
-      echo "FAIL  $c: $(grep -m1 -E 'error:' <<<"$out" | sed 's/^ *//')"; failed+=("check:$c")
+      echo "FAIL  $c: $(grep -m1 -E 'error:|FAIL ' <<<"$out" | sed 's/^ *//')"; failed+=("check:$c")
     fi
   done
 
