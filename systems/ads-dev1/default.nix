@@ -197,7 +197,7 @@ mynixos.lib.mkSystem {
         # RD10 (decisions/0292): the side tailnet, our headscale on yoga, beside
         # Tailscale; it carries Radicle only.
         tailnet.side = {
-          enable = true;
+          enable = false; # SJ0: off until yoga's headscale is up (the join loops without it)
           loginServer = "http://100.97.96.49:8080";
           enroll.host = "100.97.96.49";
         };
