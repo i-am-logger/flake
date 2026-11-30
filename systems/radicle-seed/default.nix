@@ -70,6 +70,14 @@ mynixos.lib.mkSystem {
     # Its own tailnet node. Tagged, because an OAuth-registered node must be and
     # because a tagged node's key never expires -- a seed that silently drops
     # off the tailnet is a seed that stops replicating.
+    # RD10 (decisions/0292): the side tailnet, our headscale on yoga, beside
+    # Tailscale; it carries Radicle only.
+    network.tailnet.side = {
+      enable = true;
+      loginServer = "http://100.97.96.49:8080";
+      enroll.host = "100.97.96.49";
+    };
+    # radicle's listenAddress stays "[::]" (every interface, 127.0.0.1:8776 included).
     network.tailscale = {
       enable = true;
       tags = [ "tag:radicle-seed" ];

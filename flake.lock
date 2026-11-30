@@ -385,11 +385,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795970635,
-        "narHash": "sha256-DrC+EMb4cvop5S0mCzQswwpr2CgK9uBiMdgT2sSaqOg=",
+        "lastModified": 1796016800,
+        "narHash": "sha256-KmEJPP6tRGwUsu4hNEZsoUH3zyYj2L84F+cAxMcDrRs=",
         "owner": "i-am-logger",
         "repo": "mynixos",
-        "rev": "bbdf9a60806f33eac4866ab702417f672b3f421f",
+        "rev": "9dc8a5376e3472b7fb9b42eae22ec1afa0571360",
         "type": "github"
       },
       "original": {
@@ -759,17 +759,17 @@
         "vogix16-themes": "vogix16-themes"
       },
       "locked": {
-        "lastModified": 1795946028,
-        "narHash": "sha256-yDv9H2iwlb1EIeR3+U7sBczHKLqCeFqCd/H+Yv+4OEo=",
+        "lastModified": 1795982450,
+        "narHash": "sha256-ViELSId1FgoBh6B8MHpNZX5E0oeuJwceC1YEThC0+04=",
         "owner": "i-am-logger",
         "repo": "vogix",
-        "rev": "1ef808f71fd5442059ff0fae6cbc037b33316ef9",
+        "rev": "4f44a0fb839b771ebf42247d48bc08d48969d486",
         "type": "github"
       },
       "original": {
         "owner": "i-am-logger",
         "repo": "vogix",
-        "rev": "1ef808f71fd5442059ff0fae6cbc037b33316ef9",
+        "rev": "4f44a0fb839b771ebf42247d48bc08d48969d486",
         "type": "github"
       }
     },

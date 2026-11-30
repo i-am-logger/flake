@@ -101,6 +101,13 @@ mynixos.lib.mkSystem {
       # headscale design -- the Tor client below existed only to reach it and
       # went with it.
       network = {
+        # RD10 (decisions/0292): the side tailnet, our headscale on yoga, beside
+        # Tailscale; it carries Radicle only.
+        tailnet.side = {
+          enable = true;
+          loginServer = "http://100.97.96.49:8080";
+          enroll.host = "100.97.96.49";
+        };
         tailscale = {
           enable = true;
           # Tailnet-identity ssh in, same as yoga; classic sshd + YubiKey

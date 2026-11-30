@@ -17,7 +17,7 @@
     # it, and vogix's inputs follow mynixos's as mynixos sets them, so the lock
     # keeps one nixpkgs and one home-manager.
     vogix = {
-      url = "github:i-am-logger/vogix/1ef808f71fd5442059ff0fae6cbc037b33316ef9";
+      url = "github:i-am-logger/vogix/4f44a0fb839b771ebf42247d48bc08d48969d486";
       inputs = {
         nixpkgs.follows = "mynixos/nixpkgs";
         home-manager.follows = "mynixos/home-manager";

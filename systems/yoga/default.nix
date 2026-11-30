@@ -268,6 +268,27 @@ mynixos.lib.mkSystem {
       # every client as hard as the hardest one. The mynixos headscale/onion
       # modules remain for a future self-hosted migration.
       network = {
+        # RD10 (decisions/0292): headscale on yoga's Tailscale address, RD4's
+        # range (disjoint from today's tailnet), default-deny plus Radicle's port;
+        # enroll admits these hosts' side instances.
+        headscale = {
+          enable = true;
+          address = "100.97.96.49";
+          serverUrl = "http://100.97.96.49:8080";
+          prefixes.v4 = "100.127.250.0/24";
+          enroll = {
+            enable = true;
+            allowedHosts = [ "ads-dev1" "yoga" "skyspy-dev" "radicle-yoga-seed" ];
+          };
+          acl.rules = [{ action = "accept"; src = [ "*" ]; dst = [ "*:8776" ]; }];
+        };
+        # RD10 (decisions/0292): the side tailnet, our headscale on yoga, beside
+        # Tailscale; it carries Radicle only.
+        tailnet.side = {
+          enable = true;
+          loginServer = "http://100.97.96.49:8080";
+          enroll.host = "100.97.96.49";
+        };
         tailscale = {
           enable = true; # controlPlane defaults to "tailscale" (SaaS)
 

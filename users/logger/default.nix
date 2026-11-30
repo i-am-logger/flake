@@ -142,6 +142,9 @@
     # is exactly what must not survive here. Turn on with GATE A.
     apps.dev.tools.radicle.node = {
       enable = true;
+      # RD10 (decisions/0292): each host generates its own node key, like an ssh
+      # host key, so it can follow and be followed.
+      identity.generate = true;
       # ONE entry, because there is one seed: the container seed. The original
       # host seed was retired on 2026-09-02 (its config removed with it) and
       # its entry deleted HERE and only here.
