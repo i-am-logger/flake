@@ -1,4 +1,4 @@
-# claude-code pinned to 2.1.332, overriding whatever the nixpkgs pin ships.
+# claude-code pinned to 2.1.333, overriding whatever the nixpkgs pin ships.
 # Auto-updated by scripts/update-claude-code.sh; edit that, not this file.
 #
 # Upstream ships one native binary per platform plus a release manifest
@@ -37,16 +37,16 @@ _final: prev:
 {
   claude-code = prev.claude-code.override {
     manifest = {
-      version = "2.1.332";
+      version = "2.1.333";
       platforms = {
-        "darwin-arm64" = { binary = "claude.zst"; checksum = "8a4cbdcb6279039c5584562a75154a818f622476c8e46de1f9ae1cbe40c12859"; };
-        "darwin-x64" = { binary = "claude.zst"; checksum = "b3b85859ab1151dae1c0c2e17f7f4e958a3ad73e00224b8655c1cb71abcc192a"; };
-        "linux-arm64" = { binary = "claude.zst"; checksum = "b76015ad1663566187a721e5641f6190722c0d2f95bfc35ff42ef4781fae0fa3"; };
-        "linux-arm64-musl" = { binary = "claude.zst"; checksum = "03aecafd85b1f8668bb50bbb18ca5745e68b83c7ba38064dd2acce5d6e0afa5f"; };
-        "linux-x64" = { binary = "claude.zst"; checksum = "e9f53728e093fb9bea7e9c75094b6cfd7e6a82ee3791efbbf22238d6695f6220"; };
-        "linux-x64-musl" = { binary = "claude.zst"; checksum = "d8af975627cf41dea803f68aa04890949cb622d197a5306566489f72ee757553"; };
-        "win32-arm64" = { binary = "claude.exe.zst"; checksum = "46e49f9eb07aa817e24ffd378347fd1bd16dceec63cb79766a8ff1833d949f16"; };
-        "win32-x64" = { binary = "claude.exe.zst"; checksum = "afa8b6fb4a90f7ba95d3719db840abf2477f32dbfeb7c6a16bfc07a38fa147c0"; };
+        "darwin-arm64" = { binary = "claude.zst"; checksum = "193e8ec63a682b58e829a75a1db02d1df49ae80ec4cca684f8e1ad324d120dd4"; };
+        "darwin-x64" = { binary = "claude.zst"; checksum = "1938247fbf7e01038189aecf6ccf049c5f810897fbe3a8b4e5ec95ea77d8910f"; };
+        "linux-arm64" = { binary = "claude.zst"; checksum = "1034cd037c9f5450999888e09058e31418b9a4df141a937224b82b69d188f448"; };
+        "linux-arm64-musl" = { binary = "claude.zst"; checksum = "101cd4f85122c625a797874cbab2cf1a0fcf08194f34dd1c3cb45540725a4c33"; };
+        "linux-x64" = { binary = "claude.zst"; checksum = "016e97d633063573c7b8aea756769227eb4e08ec4c1da8bf77ddcd68f37d8c66"; };
+        "linux-x64-musl" = { binary = "claude.zst"; checksum = "3db05a0121b11839c3fb9b89ed4e47cdab2f579a6ffaab815503531ffd576a12"; };
+        "win32-arm64" = { binary = "claude.exe.zst"; checksum = "9f13cc97c0248ef29855fb244ae6e0d4fac97222431859c44dddb294287e3b6c"; };
+        "win32-x64" = { binary = "claude.exe.zst"; checksum = "6fa833ad9dd75db9d2d85b4e4ebbf6ce56e3041293f8a6ca0b5879a1f6a83b2d"; };
       };
     };
   };
