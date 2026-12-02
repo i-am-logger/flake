@@ -385,11 +385,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796078621,
-        "narHash": "sha256-+9apuiL2dxhuHRFczl6igL0SU4Zx571T4TdhdMxKttQ=",
+        "lastModified": 1796119345,
+        "narHash": "sha256-PaOIJ07Djc2myHbqfAfiXBogT7ZJ9PO2pAQcWvdLOn8=",
         "owner": "i-am-logger",
         "repo": "mynixos",
-        "rev": "f85bb463b3c3a354e36f226d2626af9c65a7767a",
+        "rev": "20d0290d1c14ceadf95ef178adb6ae858be83e4c",
         "type": "github"
       },
       "original": {
