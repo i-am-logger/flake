@@ -278,16 +278,31 @@ mynixos.lib.mkSystem {
       users.logger.input.inputMethod.type = "fcitx5";
       # fleetd wakes on new fleet mail at once instead of on its 300 s round.
       users.logger.apps.ai.tools.claude-code.fleetWake.enable = true;
-      # The Claude accounts this host runs sessions under, keyed account@domain
-      # (decisions 0250; AC8, AC10): the list lives in a private file read at
-      # run time, never a Nix value, so the addresses stay out of the store and
-      # this repo. Each active account's folder is
-      # ~/.claude/accounts/<domain>/<account>/, its projects a bind of
-      # ~/.claude/projects, added live when the file changes. The map renames
-      # today's bare folders at the next boot (cdev7 is kept: the owner uses
-      # it). Change these with `nixos-rebuild boot`, never a live switch.
-      users.logger.apps.ai.tools.claude-code.accountsFile = "/home/logger/Code/secrets/claude-accounts";
-      users.logger.apps.ai.tools.claude-code.accountsMapFile = "/home/logger/Code/secrets/claude-accounts-map";
+      # The Claude accounts this host runs sessions under. Each lives at
+      # ~/.claude/accounts/<name>, inside the persisted ~/.claude (decision
+      # 0251), and its projects folder is a bind of ~/.claude/projects
+      # (0209/0248). Retire an account by moving it to retiredAccounts: at the
+      # next boot mynixos archives its folder under ~/.claude/archive/accounts
+      # (never deleted). Change these with `nixos-rebuild boot`, never a live
+      # switch, which would unmount folders under running sessions.
+      users.logger.apps.ai.tools.claude-code.accountProjects = "bind-mount";
+      users.logger.apps.ai.tools.claude-code.accounts = [ "cdev1" "cdev2" "cdev3" "cdev5" "cdev6" ];
+      users.logger.apps.ai.tools.claude-code.retiredAccounts = [
+        # The owner, decision 0188: "i can can cdev5-7 for now but id want to
+        # get rid of them soon"; cdev7 goes now (0251). The aether5d accounts
+        # were held for the Mac and never ran here.
+        "cdev7"
+        "aether5d-cdev1"
+        "aether5d-cdev2"
+        "aether5d-cdev3"
+        "aether5d-cdev4"
+        "aether5d-cdev5"
+        "aether5d-cdev6"
+        "aether5d-cdev7"
+        "aether5d-cdev8"
+        "aether5d-cdev9"
+        "aether5d-cdev10"
+      ];
       # The status line records each account's rate limits into its own
       # folder's usage-latest.json, which account-balance reads.
       users.logger.apps.ai.tools.claude-code.usageRecord.enable = true;

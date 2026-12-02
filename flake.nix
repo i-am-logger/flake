@@ -50,7 +50,7 @@
       inherit (nixpkgs) lib;
       pkgs = import nixpkgs { system = "x86_64-linux"; };
       # The flake's own checks, each a function of its data (checks/*.nix).
-      check = lib.genAttrs [ "persisted-covers" "claude-accounts-file" "vogix-v1-host" "fail-in-build" "trusted-users" "monitor-one-writer" "display-export-nix" "boot-order" "data-disk" "home-package" "desktop-p0" ]
+      check = lib.genAttrs [ "persisted-covers" "claude-accounts" "vogix-v1-host" "fail-in-build" "trusted-users" "claude-projects-binds" "monitor-one-writer" "display-export-nix" "boot-order" "data-disk" "home-package" "desktop-p0" ]
         (n: pkgs.callPackage (./checks + "/${n}.nix") { });
       # A minimal mynixos host (mynixos tests/lib.nix's recipe) with one extra
       # module, evaluated: its config.
@@ -180,6 +180,17 @@
           { inherit (pkgs) runCommand; }
           { claudeMd = ./CLAUDE.md; budgets = ./budgets.toml; };
 
+        # ads-dev1's Claude accounts: each persisted as ~/.claude-<name>, and
+        # mynixos's own claudeAccounts step, run in a scratch home, links its
+        # four shared entries to ~/.claude. The expected list is written here,
+        # apart from the host's, so a dropped or missing account fails.
+        claude-accounts = check.claude-accounts {
+          expected = [ "cdev1" "cdev2" "cdev3" "cdev5" "cdev6" ];
+          retired = [ "cdev7" ] ++ map (n: "aether5d-cdev${toString n}") (lib.range 1 10);
+          hostRetired = self.nixosConfigurations.ads-dev1.config.my.users.logger.apps.ai.tools.claude-code.retiredAccounts or null;
+          dirs = persistedDirs self.nixosConfigurations.ads-dev1.config;
+          step = self.nixosConfigurations.ads-dev1.config.home-manager.users.logger.home.activation.claudeAccounts.data or "";
+        };
 
         # vogix reaches the hosts through flake's own `vogix` input: mynixos's
         # vogix input follows it (owner, 2026-11-28: vogix v1 comes onto the host
@@ -213,8 +224,7 @@
             nixos = c;
             user = "logger";
             accounts = c.config.my.users.logger.apps.ai.tools.claude-code.accounts or [ ];
-            extraModules = lib.optional (h == "yoga") ./checks/fixtures/yoga-radicle-identity.nix
-              ++ lib.optional (h == "ads-dev1") ./checks/fixtures/ads-dev1-claude-accounts.nix;
+            extraModules = lib.optional (h == "yoga") ./checks/fixtures/yoga-radicle-identity.nix;
           }
         ))
       # cargo-gc in the user's profile on ads-dev1 and yoga (CG2f).
@@ -230,15 +240,15 @@
       // {
 
         # ads-dev1's account binds (decision 0209), from mynixos (row BM3).
-        claude-accounts-file-ads-dev1 = check.claude-accounts-file (
-          let cc = self.nixosConfigurations.ads-dev1.config.my.users.logger.apps.ai.tools.claude-code; in {
-            host = "ads-dev1";
-            home = "/home/logger";
-            file = cc.accountsFile;
-            accounts = cc.accounts;
-            retired = cc.retiredAccounts;
-          }
-        );
+        claude-projects-binds-ads-dev1 =
+          let c = self.nixosConfigurations.ads-dev1.config; in
+          check.claude-projects-binds {
+            home = c.users.users.logger.home;
+            accounts = c.my.users.logger.apps.ai.tools.claude-code.accounts;
+            mounts = c.systemd.mounts;
+            services = c.systemd.services;
+            hmRequires = c.systemd.services.home-manager-logger.unitConfig.RequiresMountsFor or [ ];
+          };
 
         # One writer per monitor rule on ads-dev1 (D1a): mynixos's hl.monitor for
         # the AW3225QF, once, with bitdepth 10, cm hdr and vrr; vogix emits none.
@@ -296,6 +306,13 @@
             target = ".local/state/account-balance";
             dirs = [ ".cache" ];
           };
+          claude-accounts = check.claude-accounts {
+            expected = [ "fixture" ];
+            retired = [ ];
+            hostRetired = [ ];
+            dirs = [ ];
+            step = "";
+          };
           vogix-v1-host = check.vogix-v1-host {
             own = null;
             follows = "vogix";
@@ -309,7 +326,7 @@
           boot-order = check.boot-order { host = "fixture"; mounts = [{ where = "/x"; wantedBy = [ "local-fs.target" ]; after = [ "prep.service" ]; }]; services.prep = { }; };
           display-export-nix = check.display-export-nix { fixture = null; inherit evalHost; };
           monitor-one-writer = check.monitor-one-writer { host = "fixture"; lua = ""; output = "x"; };
-          claude-accounts-file = check.claude-accounts-file { host = "fixture"; home = "/home/x"; file = "/nix/store/x"; accounts = [ ]; retired = [ ]; };
+          claude-projects-binds = check.claude-projects-binds { home = "/home/x"; accounts = [ "a1" ]; mounts = [ ]; services = { }; hmRequires = [ ]; };
           instructions-size = import ./checks/instructions-size.nix { inherit (pkgs) runCommand; } {
             claudeMd = builtins.toFile "CLAUDE.md" "over a ten-byte budget";
             budgets = builtins.toFile "budgets.toml" "[docs]\nclaude_md_bytes = 10\n";
