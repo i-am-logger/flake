@@ -288,10 +288,6 @@ mynixos.lib.mkSystem {
       # it). Change these with `nixos-rebuild boot`, never a live switch.
       users.logger.apps.ai.tools.claude-code.accountsFile = "/home/logger/Code/secrets/claude-accounts";
       users.logger.apps.ai.tools.claude-code.accountsMapFile = "/home/logger/Code/secrets/claude-accounts-map";
-      # The private label map's `home` line names ~/.claude's account: the check ALERTs a login of another
-      # account there, as in any account folder (the owner, 0250: "we need to ensure the login are in the
-      # right place").
-      users.logger.apps.ai.tools.claude-code.accountLabelsFile = "/home/logger/Code/secrets/claude-account-labels";
       # The status line records each account's rate limits into its own
       # folder's usage-latest.json, which account-balance reads.
       users.logger.apps.ai.tools.claude-code.usageRecord.enable = true;
