@@ -167,9 +167,11 @@
 
     graphical = {
       media = {
-        enable = true; # krita, inkscape, mypaint
+        enable = true; # krita, inkscape
         # Off: nixpkgs' gimp pins gfortran + gcc at runtime (gegl -> suitesparse).
         gimp = false;
+        # Off until nixpkgs' mypaint builds again (2.0.1 fails on GCC 16 / Python 3.14, 2026-12-02).
+        mypaint = false;
       };
     };
   };
