@@ -373,6 +373,8 @@ mynixos.lib.mkSystem {
     ({ pkgs, ... }: {
       home-manager.users.logger.home.packages = [ (pkgs.callPackage ../../pkgs/account-balance { }) ];
     })
+    # vogix's Liquid look on the desktop (LQS1, the owner's call; vogix >= 9570842). classic is vogix's default.
+    { home-manager.users.logger.programs.vogix.appearance.look = "liquid"; }
 
     # NixOS's default perl and strace, which mynixos no longer ships
     # (defaultPackages = [ rsync ]): baud's scripts/vt-child.sh runs host perl,
