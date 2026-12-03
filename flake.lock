@@ -385,16 +385,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796261490,
-        "narHash": "sha256-vvyRtH1hSCASt/7lrSDHFlkdCVLba/SSJ1/YD5bGa88=",
+        "lastModified": 1796263075,
+        "narHash": "sha256-HWJfQLJ7rnegG0g+7mrujmKQ7N9Ypbw4KyptW/299Y0=",
         "ref": "HEAD",
-        "rev": "a3b5e7b36d5676351e4a933a5819839ba9ab0df5",
-        "revCount": 582,
+        "rev": "569091cf13e96d9946c3193ccbf67a4757179f4b",
+        "revCount": 583,
         "type": "git",
         "url": "file:///home/logger/Code/logger/mynixos"
       },
       "original": {
-        "rev": "a3b5e7b36d5676351e4a933a5819839ba9ab0df5",
+        "rev": "569091cf13e96d9946c3193ccbf67a4757179f4b",
         "type": "git",
         "url": "file:///home/logger/Code/logger/mynixos"
       }
