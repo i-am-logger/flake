@@ -33,6 +33,7 @@ die() {
 usage() {
   cat >&2 <<'EOF'
 usage: team [-C <repo>] up|status [<team>[/<member>]|lead]
+       team [-C <repo>] attach <team>/<member>|lead [<instance>]
        team [-C <repo>] down [--force] [<team>[/<member>]|lead]
        team [-C <repo>] scale [--force] <team>/<member> <instances>
        team [-C <repo>] move [--force] <team>/<member>|lead <account@domain>
@@ -113,11 +114,37 @@ name_of() {
 
 dir_of() { if [ "$2" -gt 1 ]; then echo "$TEAMS/$1/$2"; else echo "$TEAMS/$1"; fi; }
 
-AGENTS=""
-agents() { [ -n "$AGENTS" ] || AGENTS=$(claude agents --json); }
-running_id() {
-  agents
-  jq -r --arg n "$1" '[.[] | select(.name == $n)][0].sessionId // empty' <<<"$AGENTS"
+# Each login has its own daemon, and claude agents --json lists only that login's sessions (TEAM6: on
+# aether5d the default login listed none of 16 running seats). A seat is looked for under its seat.toml
+# login, or under each of the org's logins for "auto". AG caches one list per login for the run.
+declare -A AG=()
+agents() { [ -n "${AG[$1]:-}" ] || AG[$1]=$(CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$1 claude agents --json); }
+org_logins() {
+  local d
+  for d in "$ACCOUNTS/$DOMAIN"/*/; do if [ -d "$d" ]; then basename "$d"; fi; done
+}
+agents_all() {
+  local l
+  for l in $(org_logins); do agents "$l"; done
+}
+logins_of() { # seat
+  local want
+  want=$(get "$TEAMS/$1/seat.toml" account)
+  if [ "${want:-auto}" = auto ]; then org_logins; else login "$want"; fi
+}
+# A session counts by its name or by its folder: a resumed session can lose its name (TEAM6).
+running() { # seat instance: "<login> <session id>" while it runs, else nothing
+  local n l id d
+  n=$(name_of "$1" "$2")
+  d=$(dir_of "$1" "$2")
+  for l in $(logins_of "$1"); do
+    agents "$l"
+    id=$(jq -r --arg n "$n" --arg d "$d" '[.[] | select(.name == $n or .cwd == $d)][0].sessionId // empty' <<<"${AG[$l]}")
+    if [ -n "$id" ]; then
+      echo "$l $id"
+      return
+    fi
+  done
 }
 
 # The newest transcript of a folder: its session id. Every login's projects/ is one folder, so the path
@@ -134,9 +161,9 @@ up_one() { # seat instance
   local seat=$1 i=$2 n d id acct want
   n=$(name_of "$seat" "$i")
   d=$(dir_of "$seat" "$i")
-  id=$(running_id "$n")
+  id=$(running "$seat" "$i")
   if [ -n "$id" ]; then
-    echo "$n running ${id:0:8}"
+    echo "$n running $(cut -c1-8 <<<"${id#* }") on ${id% *}@$DOMAIN"
     return
   fi
   mkdir -p "$d"
@@ -154,9 +181,9 @@ up_one() { # seat instance
   fi
 }
 
-status_of() {
-  agents
-  jq -r --arg n "$1" '[.[] | select(.name == $n)][0].status // empty' <<<"$AGENTS"
+status_of() { # name login
+  agents "$2"
+  jq -r --arg n "$1" '[.[] | select(.name == $n)][0].status // empty' <<<"${AG[$2]}"
 }
 
 # A skipped seat's note in its folder: what it is asked to do before it can be stopped (head, item 5).
@@ -169,13 +196,15 @@ handoff_since() { [ -f "$1/handoff.md" ] && [ "$(stat -c %Y "$1/handoff.md")" -g
 # through TEAM_SEND ("$TEAM_SEND <name> <text>": no claude verb lets a script message a session) and waited
 # for up to HANDOFF_WAIT seconds. --force stops it as it is. Returns 1 when the seat is left running.
 down_one() { # seat instance
-  local n d id t0
+  local n d id t0 l
   n=$(name_of "$1" "$2")
   d=$(dir_of "$1" "$2")
-  id=$(running_id "$n")
+  id=$(running "$1" "$2")
   [ -n "$id" ] || return 0
+  l=${id% *}
+  id=${id#* }
   if [ "$FORCE" = 0 ]; then
-    if [ "$(status_of "$n")" != idle ]; then
+    if [ "$(status_of "$n" "$l")" != idle ]; then
       ask_note "$d"
       echo "$n busy: not stopped, asked in handoff.ask (it stops idle, after its hand-off; --force stops it now)"
       return 1
@@ -191,7 +220,7 @@ down_one() { # seat instance
         echo "$n: TEAM_SEND failed: not stopped"
         return 1
       }
-      until handoff_since "$d" "$t0" && [ "$(AGENTS="" status_of "$n")" = idle ]; do
+      until handoff_since "$d" "$t0" && [ "$(unset 'AG[$l]' && status_of "$n" "$l")" = idle ]; do
         if [ $(($(date +%s) - t0)) -ge "$HANDOFF_WAIT" ]; then
           echo "$n wrote no hand-off in ${HANDOFF_WAIT}s: not stopped"
           return 1
@@ -200,10 +229,10 @@ down_one() { # seat instance
       done
     fi
   fi
-  claude stop "${id:0:8}" >/dev/null || die "claude stop ${id:0:8} ($n) failed"
+  CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${id:0:8}" >/dev/null || die "claude stop ${id:0:8} ($n) failed"
   rm -f "$d/handoff.ask"
-  AGENTS=""
-  agents
+  unset 'AG[$l]'
+  agents "$l"
   echo "$n stopped ${id:0:8}"
 }
 
@@ -211,7 +240,7 @@ instances() { local k; k=$(get "$TEAMS/$1/seat.toml" instances); echo "${k:-1}";
 
 each() { # verb filter
   local s i
-  agents # once, in this shell: running_id runs in $(...) and would ask again per seat (head's item 4)
+  agents_all # once per login, in this shell: running runs in $(...) and would ask again per seat (head's item 4)
   for s in $(seats "${2:-}"); do
     for ((i = 1; i <= $(instances "$s"); i++)); do
       case $1 in
@@ -226,14 +255,17 @@ each() { # verb filter
 status_one() {
   local n id acct state=running
   n=$(name_of "$1" "$2")
-  agents
-  id=$(running_id "$n")
+  id=$(running "$1" "$2")
   acct=$(get "$TEAMS/$1/seat.toml" account)
-  if [ -z "$id" ]; then
+  acct=${acct:-auto}
+  if [ -n "$id" ]; then
+    [ "$acct" != auto ] || acct="auto:${id% *}@$DOMAIN"
+    id=${id#* }
+  else
     id=$(transcript "$(dir_of "$1" "$2")")
     if [ -n "$id" ]; then state=stopped; else state=new; fi
   fi
-  printf '%-36s %-28s %-8s %s\n' "$n" "${acct:-auto}" "$state" "${id:0:8}"
+  printf '%-36s %-28s %-8s %s\n' "$n" "$acct" "$state" "${id:0:8}"
 }
 
 bootstrap() {
@@ -272,6 +304,15 @@ move() { # seat account@domain
   each up "$s"
 }
 
+attach() { # seat [instance]: claude attach under the login the seat runs on
+  local n r
+  [ -f "$TEAMS/$1/seat.toml" ] || die "no seat $1"
+  n=$(name_of "$1" "$2")
+  r=$(running "$1" "$2")
+  [ -n "$r" ] || die "$n is not running"
+  CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/${r% *} exec claude attach "$n"
+}
+
 REPO_ARG=.
 if [ "${1:-}" = -C ]; then
   REPO_ARG=${2:?$(usage)}
@@ -291,6 +332,7 @@ case $cmd in
   up) bootstrap && each up "${1:-}" ;;
   down) each down "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
   status) each status "${1:-}" ;;
+  attach) [ $# -ge 1 ] || usage && attach "$1" "${2:-1}" ;;
   scale) [ $# = 2 ] || usage && scale "$1" "$2" ;;
   move) [ $# = 2 ] || usage && move "$1" "$2" ;;
   *) usage ;;

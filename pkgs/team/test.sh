@@ -17,26 +17,28 @@ check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
 check "scratch is not under /tmp (product's note)" '[[ $T != /tmp/* ]]'
 
 export HOME=$T/home TEAM_CODE=$T/home/Code TEAM_ACCOUNTS=$T/home/.claude/accounts
-export TEAM_USAGE=$T/usage.tsv STUB_LOG=$T/claude.log STUB_AGENTS=$T/agents.json
+export TEAM_USAGE=$T/usage.tsv STUB_LOG=$T/claude.log
 mkdir -p "$T/bin" "$TEAM_ACCOUNTS"/myoslabs.com/{cdev1,cdev2} "$TEAM_ACCOUNTS"/aetherdefensesystems.com/cdev9
 # The real shape: every login's projects/ is one folder (head's review item 1, RUN: stat 40:23966 for each).
 mkdir -p "$HOME/.claude/projects"
 for l in myoslabs.com/cdev1 myoslabs.com/cdev2 aetherdefensesystems.com/cdev9; do ln -s "$HOME/.claude/projects" "$TEAM_ACCOUNTS/$l/projects"; done
 printf 'cdev1@myoslabs\t90\tDec 6\nx\ncdev2@myoslabs\t10\tDec 6\n' >"$TEAM_USAGE"
-echo '[]' >"$STUB_AGENTS"
 : >"$STUB_LOG"
 
 # The stub: logs "<config dir>|<cwd>|<args>"; --bg writes a transcript and lists the session as running;
-# --resume keeps the id and the name it had; stop drops it from the list.
+# --resume keeps the id and the name it had; stop drops it from the list. Each login has its own daemon, so its
+# own list (TEAM6: on aether5d, head RUN per-login claude agents --json; the default login listed none).
 echo "#!$(command -v bash)" >"$T/bin/claude" # the Nix sandbox has no /usr/bin/env
 cat >>"$T/bin/claude" <<'EOF'
 set -euo pipefail
 echo "${CLAUDE_CONFIG_DIR:-}|$PWD|$*" >>"$STUB_LOG"
+AG=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents.json
+[ -f "$AG" ] || { mkdir -p "$(dirname "$AG")" && echo '[]' >"$AG"; }
 case "$1" in
-  agents) cat "$STUB_AGENTS" ;;
+  agents) cat "$AG" ;;
   stop)
-    jq --arg id "$2" 'map(select(.sessionId[0:8] != $id))' "$STUB_AGENTS" >"$STUB_AGENTS.n"
-    mv "$STUB_AGENTS.n" "$STUB_AGENTS" ;;
+    jq --arg id "$2" 'map(select(.sessionId[0:8] != $id))' "$AG" >"$AG.n"
+    mv "$AG.n" "$AG" ;;
   --bg)
     shift; name=""; id=""
     while [ $# -gt 0 ]; do case $1 in -n) name=$2; shift 2 ;; --resume) id=$2; shift 2 ;; --model | --effort) shift 2 ;; *) shift ;; esac; done
@@ -50,9 +52,10 @@ case "$1" in
       name=$(jq -r .name "$p/$id.jsonl" | head -1)
     fi
     jq --arg n "$name" --arg id "$id" --arg c "$PWD" '. + [{name: $n, sessionId: $id, status: "idle", cwd: $c, kind: "bg"}]' \
-      "$STUB_AGENTS" >"$STUB_AGENTS.n"
-    mv "$STUB_AGENTS.n" "$STUB_AGENTS"
+      "$AG" >"$AG.n"
+    mv "$AG.n" "$AG"
     echo "${id:0:8}" ;;
+  attach) echo "attached $2" ;;
   *) echo "stub: unexpected $*" >&2; exit 9 ;;
 esac
 EOF
@@ -65,6 +68,8 @@ mkdir -p "$(dirname "$TPL")" && echo "# lead template" >"$TPL"
 mkdir -p "$R" && git -C "$R" init -q
 A=$TEAM_ACCOUNTS/myoslabs.com
 LEAD=$R/.ai/teams/lead
+# Every login's list together (the tests look across daemons; team must ask the right one).
+ALL() { { cat "$TEAM_ACCOUNTS"/*/*/agents.json "$HOME/.claude/agents.json" 2>/dev/null || true; } | jq -s 'add // []'; }
 starts() { grep -c -- "--bg" "$STUB_LOG" || true; }
 
 # 1. An empty .ai/teams bootstraps a lead, on the org's login with room (cdev2: cdev1 is at 90%).
@@ -78,14 +83,16 @@ check "the lead starts as demo-lead in its folder on cdev2" 'grep -q "^$A/cdev2|
 # 2. Up again: a running seat is left alone.
 "$TEAM" -C "$R" up >"$T/out" 2>&1
 check "up skips a running seat" '[ "$(starts)" = 1 ] && grep -q "demo-lead.*running" "$T/out"'
-check "status shows it running" '"$TEAM" -C "$R" status | grep -q "demo-lead .*auto .*running"'
+check "status finds it running in its login's daemon" '"$TEAM" -C "$R" status | grep -q "demo-lead .*auto:cdev2@myoslabs.com .*running"'
+"$TEAM" -C "$R" attach lead >"$T/out" 2>&1 || no "attach exits 0: $(cat "$T/out")"
+check "attach runs claude attach under the seat's login" 'grep -q "^$A/cdev2|.*|attach demo-lead$" "$STUB_LOG"'
 check "nothing written into .ai/teams but seat.toml and CLAUDE.md" '[ "$(find "$R/.ai/teams" -type f | wc -l)" = 2 ]'
 
 # 3. Down stops it; up resumes the same session by id, with no other flags (flags start a copy).
-id=$(jq -r '.[0].sessionId' "$STUB_AGENTS")
+id=$(jq -r '.[0].sessionId' <(ALL))
 touch "$LEAD/handoff.md" # the seat's hand-off: down stops an idle seat only after one (5b)
 "$TEAM" -C "$R" down >/dev/null
-check "down stops it by short id" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && [ "$(jq length "$STUB_AGENTS")" = 0 ]'
+check "down stops it by short id" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && [ "$(ALL | jq length)" = 0 ]'
 check "status shows it stopped" '"$TEAM" -C "$R" status | grep -q "demo-lead.*stopped"'
 "$TEAM" -C "$R" up >/dev/null
 check "up resumes it from its newest transcript" 'grep -qE "^$A/cdev2\|$LEAD\|--bg --resume $id [^-]" "$STUB_LOG"'
@@ -100,16 +107,16 @@ check "instance 2 starts in core/2" 'grep -q "|$C/2|--bg -n demo-engineering-cor
 # 4b. One `claude agents --json` per run, not one per seat (head's item 4).
 a=$(grep -c "|agents --json$" "$STUB_LOG")
 "$TEAM" -C "$R" up >/dev/null
-check "up asks claude agents once for three seats" '[ $(($(grep -c "|agents --json$" "$STUB_LOG") - a)) = 1 ]'
+check "up asks claude agents once per login (2), not per seat (3)" '[ $(($(grep -c "|agents --json$" "$STUB_LOG") - a)) = 2 ]'
 
 # 5. Scale down stops the extra instance and writes instances.
 touch "$C/2/handoff.md"
 "$TEAM" -C "$R" scale engineering/core 1 >/dev/null
-check "scale 1 stops core-2" '! jq -e "any(.name == \"demo-engineering-core-2\")" "$STUB_AGENTS" >/dev/null && jq -e "any(.name == \"demo-engineering-core\")" "$STUB_AGENTS" >/dev/null'
+check "scale 1 stops core-2" '! jq -e "any(.name == \"demo-engineering-core-2\")" <(ALL) >/dev/null && jq -e "any(.name == \"demo-engineering-core\")" <(ALL) >/dev/null'
 check "scale writes instances = 1" 'grep -q "^instances = 1$" "$C/seat.toml"'
 
 # 6. Move: stop, resume the same session under the other login, and seat.toml names it.
-id=$(jq -r '.[] | select(.name == "demo-lead") | .sessionId' "$STUB_AGENTS")
+id=$(jq -r '.[] | select(.name == "demo-lead") | .sessionId' <(ALL))
 "$TEAM" -C "$R" move lead cdev1@myoslabs.com >"$T/out" 2>&1 || no "move exits 0: $(cat "$T/out")"
 check "move stops it and resumes it under cdev1" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && grep -qE "^$A/cdev1\|$LEAD\|--bg --resume $id " "$STUB_LOG"'
 check "move writes the account" 'grep -q "^account = \"cdev1@myoslabs.com\"$" "$LEAD/seat.toml"'
@@ -128,8 +135,8 @@ check "an auto seat resumes on the login with the least use" 'tail -1 "$STUB_LOG
 
 # 7c. Hand-off first (head's item 5): a busy seat is never stopped; an idle one only after a fresh handoff.md,
 #     asked for through TEAM_SEND and waited for; --force stops it as it is. The status is claude agents --json's.
-setst() { jq --arg n "$1" --arg s "$2" 'map(if .name == $n then .status = $s else . end)' "$STUB_AGENTS" >"$STUB_AGENTS.n" && mv "$STUB_AGENTS.n" "$STUB_AGENTS"; }
-running() { jq -e --arg n "$1" 'any(.name == $n)' "$STUB_AGENTS" >/dev/null; }
+setst() { for f in "$TEAM_ACCOUNTS"/*/*/agents.json; do jq --arg n "$1" --arg s "$2" 'map(if .name == $n then .status = $s else . end)' "$f" >"$f.n" && mv "$f.n" "$f"; done; }
+running() { jq -e --arg n "$1" 'any(.name == $n)' <(ALL) >/dev/null; }
 touch "$LEAD/handoff.md"
 setst demo-lead busy
 if "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then no "down refuses a busy seat"; else
@@ -153,6 +160,13 @@ setst demo-lead busy
 "$TEAM" -C "$R" down --force lead >/dev/null 2>&1 || no "down --force exits 0"
 check "--force stops a busy seat" '! running demo-lead'
 
+# 7d. A running seat that lost its name (TEAM6: resumed seats showed as "resume handoff.md checkpoint") is still
+#     found by its folder, and up leaves it alone instead of starting or resuming a second one.
+for f in "$TEAM_ACCOUNTS"/*/*/agents.json; do jq 'map(if .name == "demo-engineering-core" then .name = "resume handoff.md checkpoint" else . end)' "$f" >"$f.n" && mv "$f.n" "$f"; done
+n=$(starts)
+"$TEAM" -C "$R" up engineering/core >"$T/out" 2>&1
+check "up leaves a renamed running seat alone (found by its folder)" '[ "$(starts)" = "$n" ] && grep -q "demo-engineering-core running" "$T/out"'
+
 # 8. Auto with no login under the room line refuses to start a new seat.
 printf 'cdev1@myoslabs\t90\tx\ncdev2@myoslabs\t96\tx\n' >"$TEAM_USAGE"
 mkdir -p "$R/.ai/teams/release/engineer" && printf 'account = "auto"\nmodel = "m"\neffort = "e"\ninstances = 1\n' >"$R/.ai/teams/release/engineer/seat.toml"
@@ -168,6 +182,10 @@ if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto refuses a s
 rm "$TEAM_USAGE"
 if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto refuses with no accounts file"; else
   check "auto refuses with no accounts file" '[ "$(starts)" = "$n" ] && grep -q "auto needs $TEAM_USAGE" "$T/out"'; fi
+
+# 8c. Attach refuses a seat that isn't running.
+if "$TEAM" -C "$R" attach release/engineer >"$T/out" 2>&1; then no "attach refuses a stopped seat"; else
+  check "attach refuses a stopped seat" 'grep -q "demo-release-engineer is not running" "$T/out"'; fi
 
 # 9. No lead template: bootstrap refuses and writes nothing (head's item 6).
 R2=$TEAM_CODE/logger/demo2
