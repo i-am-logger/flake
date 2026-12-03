@@ -19,9 +19,9 @@ packages `pkgs/`, its checks the `checks` output of `flake.nix`.
   `taskset -c 16-55,80-119` (`~/Code/logger/CPU-SLICES.md`).
 - Gate before landing: `scripts/gate.sh <label>`: every check, the 4-host eval, the ads-dev1 build
   and the closure diff, in one log whose last line is the verdict.
-- `test-system` before `rebuild-system`. A switch builds from `flake.lock` only (`--local` is for
-  test/build). Switches are release's, in a timing window.
-- Iterate against a local mynixos: `--override-input mynixos ~/Code/logger/mynixos`.
+- `test-system` before `rebuild-system`. Switches are release's, in a timing window.
+- mynixos and vogix are inputs from their local checkouts (`git+file`, committed state only): commit
+  there first, then `nix flake update mynixos vogix`.
 - `nix fmt` (nixpkgs-fmt) before committing. Installer ISO: `nix build .#installer-iso`.
 
 ## Deltas
@@ -38,8 +38,7 @@ packages `pkgs/`, its checks the `checks` output of `flake.nix`.
   YubiKey data (`users/logger/yubikeys.nix`) and serials are personal data.
 - ads-dev1 is a staged bring-up (no secure boot, no `my.secrets` yet). Its open gates are listed at
   the bottom of `systems/ads-dev1/default.nix`.
-- vogix comes from flake's own `vogix` input, which mynixos's follows (owner, 2026-11-28: no mynixos
-  edits for vogix v1). Move the pin there.
+- vogix comes from flake's own `vogix` input, which mynixos's follows. Move the pin there.
 - Names live here, never in mynixos: accounts, pools, hostnames, hardware facts.
 - `~/Code`: `logger/` holds own repos (flat), `cosmic/` Cosmic Clarity work,
   `github/<owner>/<repo>` others' clones. User `logger` is Ido Samuelson.
