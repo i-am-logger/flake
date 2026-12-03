@@ -22,6 +22,11 @@ mkdir -p "$T/bin" "$TEAM_ACCOUNTS"/myoslabs.com/{cdev1,cdev2} "$TEAM_ACCOUNTS"/a
 # The real shape: every login's projects/ is one folder (head's review item 1, RUN: stat 40:23966 for each).
 mkdir -p "$HOME/.claude/projects"
 for l in myoslabs.com/cdev1 myoslabs.com/cdev2 aetherdefensesystems.com/cdev9; do ln -s "$HOME/.claude/projects" "$TEAM_ACCOUNTS/$l/projects"; done
+# The shared entries a login links to; cdev2 starts like cdev4 did, with its own sessions folder (TEAM6).
+mkdir -p "$HOME/.claude/sessions" "$TEAM_ACCOUNTS/myoslabs.com/cdev2/sessions"
+touch "$HOME/.claude/settings.json" "$HOME/.claude/CLAUDE.md" "$TEAM_ACCOUNTS/myoslabs.com/cdev2/sessions/x"
+echo '{"keep":1}' >"$TEAM_ACCOUNTS/myoslabs.com/cdev2/.claude.json"
+unset CLAUDECODE # these tests may run from a Claude session; 10c sets it on purpose
 printf 'cdev1@myoslabs\t90\tDec 6\nx\ncdev2@myoslabs\t10\tDec 6\n' >"$TEAM_USAGE"
 : >"$STUB_LOG"
 
@@ -96,6 +101,7 @@ check "down stops it by short id" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && [ "
 check "status shows it stopped" '"$TEAM" -C "$R" status | grep -q "demo-lead.*stopped"'
 "$TEAM" -C "$R" up >/dev/null
 check "up resumes it from its newest transcript" 'grep -qE "^$A/cdev2\|$LEAD\|--bg --resume $id [^-]" "$STUB_LOG"'
+check "the resume prompt is /rename <name>, so the name holds" 'grep -q -- "--resume $id /rename demo-lead$" "$STUB_LOG"'
 
 # 4. Names <repo>-<team>-<member>; instance 1 in the member folder, the rest in numbered subfolders.
 C=$R/.ai/teams/engineering/core
@@ -108,6 +114,14 @@ check "instance 2 starts in core/2" 'grep -q "|$C/2|--bg -n demo-engineering-cor
 a=$(grep -c "|agents --json$" "$STUB_LOG")
 "$TEAM" -C "$R" up >/dev/null
 check "up asks claude agents once per login (2), not per seat (3)" '[ $(($(grep -c "|agents --json$" "$STUB_LOG") - a)) = 2 ]'
+
+# 4c. Copies in a seat's folder are stopped, the exact name kept; a busy copy only gets the note (TEAM6).
+f=$(grep -l '"demo-lead"' "$TEAM_ACCOUNTS"/*/*/agents.json)
+jq --arg c "$LEAD" '. + [{name: "resume handoff.md checkpoint", sessionId: "c0c0c0c1-0", status: "idle", cwd: $c, kind: "bg"}, {name: "x hold", sessionId: "c0c0c0c2-0", status: "busy", cwd: $c, kind: "bg"}]' "$f" >"$f.n" && mv "$f.n" "$f"
+"$TEAM" -C "$R" up lead >"$T/out" 2>&1
+check "an idle copy is stopped, the named seat kept" 'grep -q "|stop c0c0c0c1$" "$STUB_LOG" && ALL | jq -e "any(.name == \"demo-lead\")" >/dev/null'
+check "a busy copy is left, with the hand-off note" '! grep -q "|stop c0c0c0c2$" "$STUB_LOG" && [ -f "$LEAD/handoff.ask" ] && grep -q "copy c0c0c0c2 busy" "$T/out"'
+jq 'map(select(.sessionId != "c0c0c0c2-0"))' "$f" >"$f.n" && mv "$f.n" "$f" && rm -f "$LEAD/handoff.ask"
 
 # 5. Scale down stops the extra instance and writes instances.
 touch "$C/2/handoff.md"
@@ -186,6 +200,33 @@ if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto refuses wit
 # 8c. Attach refuses a seat that isn't running.
 if "$TEAM" -C "$R" attach release/engineer >"$T/out" 2>&1; then no "attach refuses a stopped seat"; else
   check "attach refuses a stopped seat" 'grep -q "demo-release-engineer is not running" "$T/out"'; fi
+
+# 10. Login setup, every run, idempotent (TEAM6; the owner: "nothing manual").
+linked() { local l n; for l in cdev1 cdev2; do for n in sessions settings.json CLAUDE.md; do [ "$(readlink "$A/$l/$n")" = "$HOME/.claude/$n" ] || return 1; done; done; }
+check "setup links sessions, settings.json and CLAUDE.md to ~/.claude's" linked
+check "a real sessions folder is archived, never deleted" '[ -f "$HOME/.claude/archive/accounts/myoslabs.com/cdev2/sessions/x" ]'
+check "setup trusts the repo and seat folders and keeps other keys" 'jq -e --arg r "$R" --arg l "$LEAD" --arg c "$C/2" ".projects[\$r].hasTrustDialogAccepted and .projects[\$l].hasTrustDialogAccepted and .projects[\$c].hasTrustDialogAccepted and .keep == 1" "$A/cdev2/.claude.json" >/dev/null'
+snap() { find "$A" -maxdepth 2 -printf '%p %l\n' | sort; cat "$A"/*/.claude.json; }
+before=$(snap)
+"$TEAM" -C "$R" status >/dev/null && "$TEAM" -C "$R" up lead >"$T/out" 2>&1
+check "a second run changes nothing (idempotent)" '[ "$(snap)" = "$before" ] && ! grep -q "set up" "$T/out"'
+rm "$A/cdev1/CLAUDE.md"
+if CLAUDECODE=1 "$TEAM" -C "$R" up lead >"$T/out" 2>&1; then no "inside a Claude session, setup refuses"; else
+  check "inside a Claude session, setup refuses, names the login, changes nothing" 'grep -q "cdev1@myoslabs.com needs setup" "$T/out" && [ ! -e "$A/cdev1/CLAUDE.md" ]'; fi
+"$TEAM" -C "$R" up lead >/dev/null 2>&1 && check "outside a session the next run sets it up" linked
+mv "$A/cdev1/projects" "$T/p1" && mkdir "$A/cdev1/projects"
+if "$TEAM" -C "$R" up lead >"$T/out" 2>&1; then no "a login without the projects bind mount is refused"; else
+  check "a login without the projects bind mount is refused" 'grep -q "cdev1@myoslabs.com: its projects/ is not" "$T/out"'; fi
+rmdir "$A/cdev1/projects" && mv "$T/p1" "$A/cdev1/projects"
+
+# 11. up attaches to the lead at a terminal (TEAM_TTY stands in for one); --no-attach and no terminal don't.
+a=$(grep -c "|attach demo-lead$" "$STUB_LOG" || true)
+TEAM_TTY=1 "$TEAM" -C "$R" up --no-attach lead >/dev/null 2>&1
+"$TEAM" -C "$R" up lead >/dev/null 2>&1
+check "no terminal, or --no-attach: no attach" '[ "$(grep -c "|attach demo-lead$" "$STUB_LOG")" = "$a" ]'
+a=$(grep -c "|attach demo-lead$" "$STUB_LOG" || true)
+TEAM_TTY=1 "$TEAM" -C "$R" up lead >/dev/null 2>&1
+check "up at a terminal ends attached to the lead" '[ "$(grep -c "|attach demo-lead$" "$STUB_LOG")" = $((a + 1)) ]'
 
 # 9. No lead template: bootstrap refuses and writes nothing (head's item 6).
 R2=$TEAM_CODE/logger/demo2

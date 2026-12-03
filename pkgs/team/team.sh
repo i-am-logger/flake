@@ -17,7 +17,9 @@ ORGS=${TEAM_ORGS:-logger=myoslabs.com aether-defense-systems=aetherdefensesystem
 ROOM=${TEAM_ROOM:-80}
 TEMPLATE=${TEAM_LEAD_TEMPLATE:-$CODE/.ai/team/head/templates/lead/CLAUDE.md} # head writes it
 MAX_AGE=${TEAM_USAGE_MAX_AGE:-21600} # seconds: auto reads no accounts file older than this (head's item 3)
-RESUME_PROMPT="team up: resumed. Read your handoff.md and carry on."
+SHARED=${TEAM_SHARED:-$HOME/.claude} # what every login links to (sessions, settings.json, CLAUDE.md, projects)
+ATTACH=1
+RELINKED=" "
 HANDOFF_PROMPT="team down: write your handoff.md now (where you are, the next step, open questions); you are stopped after it."
 HANDOFF_FRESH=${TEAM_HANDOFF_FRESH:-600} # seconds: a handoff.md this recent counts for this stop
 HANDOFF_WAIT=${TEAM_HANDOFF_WAIT:-300}   # seconds to wait for the hand-off asked through TEAM_SEND
@@ -32,7 +34,8 @@ die() {
 
 usage() {
   cat >&2 <<'EOF'
-usage: team [-C <repo>] up|status [<team>[/<member>]|lead]
+usage: team [-C <repo>] up [--no-attach] [<team>[/<member>]|lead]
+       team [-C <repo>] status [<team>[/<member>]|lead]
        team [-C <repo>] attach <team>/<member>|lead [<instance>]
        team [-C <repo>] down [--force] [<team>[/<member>]|lead]
        team [-C <repo>] scale [--force] <team>/<member> <instances>
@@ -139,7 +142,7 @@ running() { # seat instance: "<login> <session id>" while it runs, else nothing
   d=$(dir_of "$1" "$2")
   for l in $(logins_of "$1"); do
     agents "$l"
-    id=$(jq -r --arg n "$n" --arg d "$d" '[.[] | select(.name == $n or .cwd == $d)][0].sessionId // empty' <<<"${AG[$l]}")
+    id=$(jq -r --arg n "$n" --arg d "$d" '([.[] | select(.name == $n)] + [.[] | select(.cwd == $d)])[0].sessionId // empty' <<<"${AG[$l]}")
     if [ -n "$id" ]; then
       echo "$l $id"
       return
@@ -157,13 +160,92 @@ transcript() {
   basename "$f" .jsonl
 }
 
+# A login made ready for seats, every run, a no-op when it already is (TEAM6; the owner: "nothing manual").
+# projects/ must be the shared folder (the bind mount); sessions, settings.json and CLAUDE.md link to
+# ~/.claude's, a real entry moved first to ~/.claude/archive/accounts/<domain>/<account>/ (never replaced,
+# never deleted, as mynixos' accounts-file links() does); the repo and seat folders trusted in .claude.json.
+# Those two change Claude's configuration, so inside a Claude session team names the login and refuses.
+trust_json() {
+  {
+    echo "$REPO"
+    for s in $(seats); do for ((i = 1; i <= $(instances "$s"); i++)); do dir_of "$s" "$i"; done; done
+  } | jq -R . | jq -s .
+}
+setup_login() { # login
+  local a=$ACCOUNTS/$DOMAIN/$1 n need="" arch=$SHARED/archive/accounts/$DOMAIN/$1 c tmp tj
+  [ "$(stat -L -c %d:%i "$a/projects" 2>/dev/null || true)" = "$(stat -L -c %d:%i "$SHARED/projects")" ] ||
+    die "$1@$DOMAIN: its projects/ is not $SHARED/projects (the bind mount is missing): fix the mount, then run again"
+  for n in sessions settings.json CLAUDE.md; do
+    [ "$(readlink "$a/$n" || true)" = "$SHARED/$n" ] || need="$need $n"
+  done
+  c=$a/.claude.json
+  tj=$(trust_json)
+  jq -e --argjson p "$tj" 'all($p[]; . as $k | $root.projects[$k].hasTrustDialogAccepted == true)' \
+    --argjson root "$(cat "$c" 2>/dev/null || echo '{}')" -n >/dev/null || need="$need trust"
+  [ -n "$need" ] || return 0
+  [ -z "${CLAUDECODE:-}" ] || die "$1@$DOMAIN needs setup ($need ): run team outside a Claude session"
+  for n in sessions settings.json CLAUDE.md; do
+    [ "$(readlink "$a/$n" || true)" != "$SHARED/$n" ] || continue
+    if [ -e "$a/$n" ] || [ -L "$a/$n" ]; then
+      [ ! -e "$arch/$n" ] || die "$1@$DOMAIN: $n is in the way and $arch/$n exists; nothing moved"
+      mkdir -p "$arch"
+      mv -nT "$a/$n" "$arch/$n"
+    fi
+    ln -s "$SHARED/$n" "$a/$n"
+  done
+  [ -f "$c" ] || echo '{}' >"$c"
+  tmp=$(mktemp "$c.XXXXXX")
+  chmod --reference="$c" "$tmp"
+  jq --argjson p "$tj" 'reduce $p[] as $k (.; .projects[$k].hasTrustDialogAccepted = true)' "$c" >"$tmp"
+  mv "$tmp" "$c"
+  RELINKED="$RELINKED$1 "
+  echo "$1@$DOMAIN: set up ($need )"
+}
+setup_all() { # filter
+  local l
+  for l in $(for s in $(seats "${1:-}"); do logins_of "$s"; done | sort -u); do setup_login "$l"; done
+}
+
+# Other sessions in a seat's folder are copies (a resume of a running session forks one): an idle copy is
+# stopped; a busy one gets the hand-off note and is stopped by a later run once idle (TEAM6).
+stop_copies() { # seat instance keep-id
+  local n d l c
+  n=$(name_of "$1" "$2")
+  d=$(dir_of "$1" "$2")
+  for l in $(logins_of "$1"); do
+    agents "$l"
+    for c in $(jq -r --arg d "$d" --arg k "$3" '.[] | select(.cwd == $d and .sessionId != $k) | "\(.sessionId)/\(.status)"' <<<"${AG[$l]}"); do
+      if [ "${c#*/}" = idle ]; then
+        CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${c:0:8}" >/dev/null
+        echo "$n: stopped copy ${c:0:8}"
+      else
+        ask_note "$d"
+        echo "$n: copy ${c:0:8} busy, asked in handoff.ask; a later run stops it once idle"
+      fi
+    done
+  done
+}
+
 up_one() { # seat instance
   local seat=$1 i=$2 n d id acct want
   n=$(name_of "$seat" "$i")
   d=$(dir_of "$seat" "$i")
   id=$(running "$seat" "$i")
   if [ -n "$id" ]; then
-    echo "$n running $(cut -c1-8 <<<"${id#* }") on ${id% *}@$DOMAIN"
+    stop_copies "$seat" "$i" "${id#* }"
+    acct=${id% *}
+    id=${id#* }
+    if [[ $RELINKED == *" $acct "* ]]; then # just set up: restart it so it becomes reachable
+      if [ "$(status_of "$n" "$acct")" = idle ]; then
+        CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude stop "${id:0:8}" >/dev/null
+        (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg --resume "$id" "/rename $n" >/dev/null)
+        echo "$n restarted ${id:0:8} on $acct@$DOMAIN, set up just now"
+      else
+        echo "$n busy on $acct@$DOMAIN, set up just now: not restarted; a later run restarts it idle"
+      fi
+      return
+    fi
+    echo "$n running ${id:0:8} on $acct@$DOMAIN"
     return
   fi
   mkdir -p "$d"
@@ -171,7 +253,7 @@ up_one() { # seat instance
   if [ "${want:-auto}" = auto ]; then acct=$(auto_login); else acct=$(login "$want"); fi
   id=$(transcript "$d")
   if [ -n "$id" ]; then
-    (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg --resume "$id" "$RESUME_PROMPT" >/dev/null)
+    (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg --resume "$id" "/rename $n" >/dev/null)
     echo "$n resumed ${id:0:8} on $acct@$DOMAIN"
   else
     (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg -n "$n" \
@@ -324,12 +406,18 @@ TEAMS=$REPO/.ai/teams
 DOMAIN=$(domain)
 cmd=${1:-}
 shift || usage
-if [ "${1:-}" = --force ]; then
-  FORCE=1
+while [ "${1:-}" = --force ] || [ "${1:-}" = --no-attach ]; do
+  if [ "$1" = --force ]; then FORCE=1; else ATTACH=0; fi
   shift
-fi
+done
 case $cmd in
-  up) bootstrap && each up "${1:-}" ;;
+  up)
+    bootstrap
+    setup_all "${1:-}"
+    each up "${1:-}"
+    case ${1:-lead} in lead) ;; *) ATTACH=0 ;; esac
+    if [ "$ATTACH" = 1 ] && { [ -n "${TEAM_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }; then attach lead 1; fi
+    ;;
   down) each down "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
   status) each status "${1:-}" ;;
   attach) [ $# -ge 1 ] || usage && attach "$1" "${2:-1}" ;;
