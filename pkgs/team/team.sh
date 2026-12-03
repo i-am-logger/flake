@@ -118,15 +118,6 @@ transcript() {
   echo "${f%%/*} $(basename "$f" .jsonl)"
 }
 
-# Copies a session's transcript (and its subagents' folder) from one login to another.
-carry() {
-  local p=${1//[^a-zA-Z0-9]/-} from=$ACCOUNTS/$DOMAIN/$2/projects to=$ACCOUNTS/$DOMAIN/$3/projects
-  [ "$2" = "$3" ] && return
-  mkdir -p "$to/$p"
-  cp -a "$from/$p/$4.jsonl" "$to/$p/"
-  if [ -d "$from/$p/$4" ]; then cp -a "$from/$p/$4" "$to/$p/"; fi
-}
-
 up_one() { # seat instance
   local seat=$1 i=$2 n d id acct want t
   n=$(name_of "$seat" "$i")
@@ -147,7 +138,6 @@ up_one() { # seat instance
     else
       acct=$(login "$want")
     fi
-    carry "$d" "${t% *}" "$acct" "$id"
     (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg --resume "$id" "$RESUME_PROMPT" >/dev/null)
     echo "$n resumed ${id:0:8} on $acct@$DOMAIN"
   else
@@ -224,15 +214,11 @@ scale() { # seat n
 }
 
 move() { # seat account@domain
-  local s=$1 to i d n id t
+  local s=$1 i
   [ -f "$TEAMS/$s/seat.toml" ] || die "no seat $s"
-  to=$(login "$2")
+  login "$2" >/dev/null
   for ((i = 1; i <= $(instances "$s"); i++)); do
-    n=$(name_of "$s" "$i")
-    d=$(dir_of "$s" "$i")
-    down_one "$n"
-    t=$(transcript "$d")
-    if [ -n "$t" ]; then carry "$d" "${t% *}" "$to" "${t#* }"; fi
+    down_one "$(name_of "$s" "$i")"
   done
   set_key "$TEAMS/$s/seat.toml" account "\"$2\""
   each up "$s"

@@ -15,6 +15,9 @@ check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
 export HOME=$T/home TEAM_CODE=$T/home/Code TEAM_ACCOUNTS=$T/home/.claude/accounts
 export TEAM_USAGE=$T/usage.tsv STUB_LOG=$T/claude.log STUB_AGENTS=$T/agents.json
 mkdir -p "$T/bin" "$TEAM_ACCOUNTS"/myoslabs.com/{cdev1,cdev2} "$TEAM_ACCOUNTS"/aetherdefensesystems.com/cdev9
+# The real shape: every login's projects/ is one folder (head's review item 1, RUN: stat 40:23966 for each).
+mkdir -p "$HOME/.claude/projects"
+for l in myoslabs.com/cdev1 myoslabs.com/cdev2 aetherdefensesystems.com/cdev9; do ln -s "$HOME/.claude/projects" "$TEAM_ACCOUNTS/$l/projects"; done
 printf 'cdev1@myoslabs\t90\tDec 6\nx\ncdev2@myoslabs\t10\tDec 6\n' >"$TEAM_USAGE"
 echo '[]' >"$STUB_AGENTS"
 : >"$STUB_LOG"
