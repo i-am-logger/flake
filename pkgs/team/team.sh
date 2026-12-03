@@ -152,6 +152,7 @@ down_one() { # name
   [ -n "$id" ] || return 0
   claude stop "${id:0:8}" >/dev/null
   AGENTS=""
+  agents
   echo "$1 stopped ${id:0:8}"
 }
 
@@ -159,6 +160,7 @@ instances() { local k; k=$(get "$TEAMS/$1/seat.toml" instances); echo "${k:-1}";
 
 each() { # verb filter
   local s i
+  agents # once, in this shell: running_id runs in $(...) and would ask again per seat (head's item 4)
   for s in $(seats "${2:-}"); do
     for ((i = 1; i <= $(instances "$s"); i++)); do
       case $1 in

@@ -88,6 +88,11 @@ mkdir -p "$C" && printf 'account = "auto"\nmodel = "claude-sonnet-5-5"\neffort =
 check "a member seat starts by its name" 'grep -q "|$C|--bg -n demo-engineering-core --model claude-sonnet-5-5 --effort high" "$STUB_LOG"'
 check "instance 2 starts in core/2" 'grep -q "|$C/2|--bg -n demo-engineering-core-2 " "$STUB_LOG"'
 
+# 4b. One `claude agents --json` per run, not one per seat (head's item 4).
+a=$(grep -c "|agents --json$" "$STUB_LOG")
+"$TEAM" -C "$R" up >/dev/null
+check "up asks claude agents once for three seats" '[ $(($(grep -c "|agents --json$" "$STUB_LOG") - a)) = 1 ]'
+
 # 5. Scale down stops the extra instance and writes instances.
 "$TEAM" -C "$R" scale engineering/core 1 >/dev/null
 check "scale 1 stops core-2" '! jq -e "any(.name == \"demo-engineering-core-2\")" "$STUB_AGENTS" >/dev/null && jq -e "any(.name == \"demo-engineering-core\")" "$STUB_AGENTS" >/dev/null'
