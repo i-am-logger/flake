@@ -362,9 +362,11 @@ mynixos.lib.mkSystem {
     ({ pkgs, ... }: {
       home-manager.users.logger.home.packages = [ (pkgs.callPackage ../../pkgs/account-balance { }) ];
     })
-    # team (pkgs/team): a repo's .ai/teams seats as background sessions, on PATH under ~/Code.
+    # team (pkgs/team): a repo's .ai/teams seats as background sessions, on PATH under ~/Code; also in
+    # logger's profile, so the seats' protocol hook names one stable path (/etc/profiles/per-user/logger/bin/team).
     ({ pkgs, ... }: {
       my.users.logger.apps.dev.tools.devenv.workspace.extraPackages = [ (pkgs.callPackage ../../pkgs/team { }) ];
+      home-manager.users.logger.home.packages = [ (pkgs.callPackage ../../pkgs/team { }) ];
     })
     # prompt-terms (pkgs/prompt-terms): the UserPromptSubmit hook that looks up a message's uncommon
     # words in the docs, team files, decisions, memory and conversations (decisions/0296 Changes 12-03).

@@ -106,8 +106,8 @@ search() { # stdin: terms; stdout: one line per term
 if [[ ${1:-} == --terms ]]; then terms; exit 0; fi
 if [[ ${1:-} == --search ]]; then search "$2"; exit 0; fi
 input=$(cat)
-# A message from another session is not the owner's: no lookup.
-[[ $(jq -r '.prompt // empty' <<<"$input" | sed -n '1p') != "<cross-session-message"* ]] || exit 0
+# A message from another session, or a background task's notice, is not the owner's: no lookup.
+case $(jq -r '.prompt // empty' <<<"$input" | sed -n '1p') in "<cross-session-message"* | "<task-notification"*) exit 0 ;; esac
 mem=${PROMPT_TERMS_MEMORY:-$(jq -r '.transcript_path // empty' <<<"$input" | xargs -r dirname)/memory}
 # The asking session's own conversation is not someone to ask.
 PROMPT_TERMS_SELF=$(jq -r '.transcript_path // empty' <<<"$input")

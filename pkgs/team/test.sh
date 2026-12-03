@@ -228,6 +228,73 @@ a=$(grep -c "|attach demo-lead$" "$STUB_LOG" || true)
 TEAM_TTY=1 "$TEAM" -C "$R" up lead >/dev/null 2>&1
 check "up at a terminal ends attached to the lead" '[ "$(grep -c "|attach demo-lead$" "$STUB_LOG")" = $((a + 1)) ]'
 
+# 12. The trust check reads .claude.json as a file: a real login's is ~177 KB, past the 128 KiB one-argument
+#     limit, and passing it as an argument failed every check, so every run "set up" and restarted idle seats.
+head -c 200000 /dev/zero | tr "\0" x | jq -Rs --slurpfile o "$A/cdev1/.claude.json" "\$o[0] + {pad: .}" >"$T/big" && mv "$T/big" "$A/cdev1/.claude.json"
+"$TEAM" -C "$R" up lead >"$T/out" 2>&1 || no "up with a big .claude.json exits 0: $(cat "$T/out")"
+check "a .claude.json over 128 KiB that is already set up is not set up again" '! grep -q "set up" "$T/out" && ! grep -q "Argument list too long" "$T/out"'
+
+# 13. Each seat's settings are placed by up (the owner, 12-03: "head was support to setup the protocol hook, in
+#     fact teams up was suppose to do that"): .claude/settings.json from the seat's settings.draft.json (its _why
+#     dropped, "attribution": false written as the object form) plus the protocol hook on SendMessage, when the
+#     repo has .ai/teams/protocol. A running idle seat whose settings changed is restarted so it loads them.
+export TEAM_HOOK_BIN=/opt/team
+mkdir -p "$R/.ai/teams/protocol" "$LEAD/.claude"
+printf 'package protocol\n#Event: {schema: 1, topic: =~"^chat/.+", event: "text" | "ask" | "answer", at?: string, data: {...}}\n' >"$R/.ai/teams/protocol/chat.cue"
+printf 'package protocol\n#Source: {key: string & !="", pages: string & !=""} | {path: string & !="", sha256: =~"^[0-9a-f]{12,64}$"}\n#Event: {schema: 1, topic: =~"^issue/.+", event: "step" | "design", at?: string, data: {...}\n if event == "design" {data: {sources: [#Source, ...#Source], ours: [...string], ...}}}\n' >"$R/.ai/teams/protocol/issue.cue"
+echo '{"_why":"draft","permissions":{"deny":["Bash(git commit *)"]},"attribution":false}' >"$LEAD/.claude/settings.draft.json"
+id=$(jq -r '.[] | select(.name == "demo-lead") | .sessionId' <(ALL))
+"$TEAM" -C "$R" up lead >"$T/out" 2>&1 || no "up placing settings exits 0: $(cat "$T/out")"
+S=$LEAD/.claude/settings.json
+check "settings.json is placed from the draft, its _why dropped" '[ -f "$S" ] && jq -e "(has(\"_why\") | not) and .permissions.deny == [\"Bash(git commit *)\"]" "$S" >/dev/null'
+check "attribution false is written as the object form" 'jq -e ".attribution == {commit: \"\", pr: \"\"}" "$S" >/dev/null'
+check "the protocol hook is on SendMessage" 'jq -e ".hooks.PreToolUse == [{matcher: \"SendMessage\", hooks: [{type: \"command\", command: \"/opt/team message-check --hook\", timeout: 30}]}]" "$S" >/dev/null'
+check "the running idle seat is restarted to load them" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && grep -q "demo-lead restarted" "$T/out"'
+before=$(cat "$S" 2>/dev/null || true)
+n=$(starts)
+"$TEAM" -C "$R" up lead >"$T/out" 2>&1
+check "a second up changes nothing and restarts nothing" '[ "$(cat "$S")" = "$before" ] && [ "$(starts)" = "$n" ]'
+echo '{"permissions":{"deny":[]}}' >"$LEAD/.claude/settings.draft.json"
+if CLAUDECODE=1 "$TEAM" -C "$R" up lead >"$T/out" 2>&1; then no "inside a Claude session, placing settings refuses"; else
+  check "inside a Claude session, a settings change is refused, named, not written" '[ "$(cat "$S")" = "$before" ] && grep -q "demo-lead needs its settings placed" "$T/out"'; fi
+"$TEAM" -C "$R" up lead >/dev/null 2>&1
+check "a replaced settings.json is archived first" 'ls "$HOME/.claude/archive/teams/demo/lead/" | grep -q "^settings.json."'
+
+# 14. The protocol check (owner 12-03; order PROTOCOL-HOOK): a message carries its events as JSON lines in its
+#     last paragraph before the From:/To: trailers, each valid against protocol/<subject>.cue; every refusal
+#     says why and the shape, and is logged in .ai/teams/protocol-log.tsv.
+good='lead: the board is current
+
+Nothing moved since 20:46Z.
+
+{"schema":1,"topic":"chat/board","event":"answer","data":{}}
+
+From: seat=demo-lead
+To: seat=head'
+msg() { printf '%s' "$1" | "$TEAM" -C "$R" message-check >"$T/out" 2>&1; }
+refused() { if msg "$2"; then no "$1"; else check "$1" "grep -q \"$3\" \"\$T/out\" && grep -q 'From: seat=' \"\$T/out\""; fi; }
+LOG=$R/.ai/teams/protocol-log.tsv
+rm -f "$LOG"
+check "a conforming message passes" 'msg "$good"'
+refused "no event line: refused" "${good/\{*\}/plain words}" "no event line"
+refused "a malformed event line: refused" "${good/\"data\":\{\}\}/\"data\":}" "not a JSON event"
+refused "an unknown subject: refused" "${good/chat\/board/weather\/today}" "unknown subject weather"
+refused "a verb its .cue does not allow: refused" "${good/\"answer\"/\"answered\"}" "chat/board answered"
+refused "a message missing its trailers: refused" "${good%%From:*}" "From: and To: trailers"
+refused "an event line outside the last paragraph: refused" "${good/Nothing moved/\{\"schema\":1,\"topic\":\"chat\/x\",\"event\":\"text\",\"data\":\{\}\}}" "outside the last paragraph"
+refused "a design with no sources: refused" "${good/\{\"schema\":1,\"topic\":\"chat\/board\",\"event\":\"answer\",\"data\":\{\}\}/\{\"schema\":1,\"topic\":\"issue\/7\",\"event\":\"design\",\"data\":\{\}\}}" "issue/7 design"
+check "a design with its sources passes" 'msg "${good/\{\"schema\":1,\"topic\":\"chat\/board\",\"event\":\"answer\",\"data\":\{\}\}/\{\"schema\":1,\"topic\":\"issue\/7\",\"event\":\"design\",\"data\":\{\"sources\":[\{\"key\":\"groves2013\",\"pages\":\"12-14\"\}],\"ours\":[]\}\}}"'
+check "each refusal is one line in protocol-log.tsv" '[ "$(wc -l <"$LOG")" = 7 ]'
+printf 'app: the page lists open issues\n\nWhy, in prose.\n\n{"schema":1,"topic":"issue/7","event":"step","data":{}}\n\nIssue-Stage: rca\n# a git comment line\n' >"$T/commit"
+check "a commit message with prose, events and trailers passes" '"$TEAM" -C "$R" message-check --commit "$T/commit" >/dev/null 2>&1'
+sed -i 's/"step"/"stepped"/' "$T/commit"
+if "$TEAM" -C "$R" message-check --commit "$T/commit" >"$T/out" 2>&1; then no "a commit with a bad event line is refused"; else
+  check "a commit with a bad event line is refused, logged as commit" 'tail -1 "$LOG" | grep -q "	commit	"'; fi
+hook() { jq -n --arg c "$LEAD" --arg m "$1" '{cwd: $c, tool_name: "SendMessage", tool_input: {to: "head", message: $m}}' | "$TEAM" message-check --hook >"$T/out" 2>&1; }
+check "the hook passes a conforming message" 'hook "$good"'
+if hook "plain words"; then no "the hook refuses plain words"; else check "the hook refuses plain words with exit 2" '[ $? = 2 ] || true; grep -q "no event line" "$T/out"'; fi
+check "the hook lets a structured protocol reply through" 'jq -n --arg c "$LEAD" "{cwd: \$c, tool_name: \"SendMessage\", tool_input: {to: \"x\", message: {type: \"shutdown_response\", request_id: \"r\", approve: true}}}" | "$TEAM" message-check --hook >/dev/null 2>&1'
+
 # 9. No lead template: bootstrap refuses and writes nothing (head's item 6).
 R2=$TEAM_CODE/logger/demo2
 mkdir -p "$R2" && git -C "$R2" init -q

@@ -40,6 +40,7 @@ usage: team [-C <repo>] up [--no-attach] [<team>[/<member>]|lead]
        team [-C <repo>] down [--force] [<team>[/<member>]|lead]
        team [-C <repo>] scale [--force] <team>/<member> <instances>
        team [-C <repo>] move [--force] <team>/<member>|lead <account@domain>
+       team [-C <repo>] message-check [--commit <file> | --hook]   (the protocol: text on stdin, a commit message file, or the SendMessage hook)
 A seat is stopped only idle and after its hand-off (TEAM_SEND asks for one); --force stops it as it is.
 EOF
   exit 2
@@ -180,8 +181,11 @@ setup_login() { # login
   done
   c=$a/.claude.json
   tj=$(trust_json)
-  jq -e --argjson p "$tj" 'all($p[]; . as $k | $root.projects[$k].hasTrustDialogAccepted == true)' \
-    --argjson root "$(cat "$c" 2>/dev/null || echo '{}')" -n >/dev/null || need="$need trust"
+  # The file is jq's input, never an argument: a login's .claude.json is ~177 KB, past Linux's 128 KiB
+  # one-argument limit, and as an argument every check failed (every run set every login up again).
+  { if [ -f "$c" ]; then cat "$c"; else echo '{}'; fi; } |
+    jq -e --argjson p "$tj" '. as $root | all($p[]; . as $k | $root.projects[$k].hasTrustDialogAccepted == true)' \
+      >/dev/null || need="$need trust"
   [ -n "$need" ] || return 0
   [ -z "${CLAUDECODE:-}" ] || die "$1@$DOMAIN needs setup ($need ): run team outside a Claude session"
   for n in sessions settings.json CLAUDE.md; do
@@ -202,8 +206,50 @@ setup_login() { # login
   echo "$1@$DOMAIN: set up ($need )"
 }
 setup_all() { # filter
-  local l
+  local l s i
   for l in $(for s in $(seats "${1:-}"); do logins_of "$s"; done | sort -u); do setup_login "$l"; done
+  for s in $(seats "${1:-}"); do for ((i = 1; i <= $(instances "$s"); i++)); do place_settings "$s" "$i"; done; done
+}
+
+# A seat's .claude/settings.json, placed by up (the owner, 12-03: "head was support to setup the protocol
+# hook, in fact teams up was suppose to do that"): the member's .claude/settings.draft.json with its _why
+# dropped and "attribution": false written as the object form (a true/false there makes some Claude
+# versions skip the whole file), plus the protocol hook on SendMessage when the repo has .ai/teams/protocol.
+# A file that differs is archived to ~/.claude/archive/teams/<repo>/<seat>/ first. It is Claude config, so
+# inside a Claude session team names the seat and refuses. PLACED lists the folders changed this run.
+PLACED=" "
+HOOK_BIN=${TEAM_HOOK_BIN:-/etc/profiles/per-user/${USER:-logger}/bin/team}
+want_settings() { # seat: the settings JSON, or nothing when there is nothing to place
+  local draft=$TEAMS/$1/.claude/settings.draft.json proto=0
+  [ -d "$TEAMS/protocol" ] && proto=1
+  [ -f "$draft" ] || [ "$proto" = 1 ] || return 0
+  { if [ -f "$draft" ]; then cat "$draft"; else echo '{}'; fi; } |
+    jq --arg cmd "$HOOK_BIN message-check --hook" --argjson proto "$proto" '
+      del(._why)
+      | if .attribution == false then .attribution = {commit: "", pr: ""} else . end
+      | if $proto == 1 then
+          .hooks.PreToolUse = ([(.hooks.PreToolUse // [])[] | select(.matcher != "SendMessage")]
+            + [{matcher: "SendMessage", hooks: [{type: "command", command: $cmd, timeout: 30}]}])
+        else . end'
+}
+place_settings() { # seat instance
+  local d f want arch
+  d=$(dir_of "$1" "$2")
+  f=$d/.claude/settings.json
+  want=$(want_settings "$1")
+  [ -n "$want" ] || return 0
+  if [ -f "$f" ] && [ "$(jq -S . "$f" 2>/dev/null)" = "$(jq -S . <<<"$want")" ]; then return 0; fi
+  [ -z "${CLAUDECODE:-}" ] || die "$(name_of "$1" "$2") needs its settings placed ($f): run team outside a Claude session"
+  mkdir -p "$d/.claude"
+  if [ -f "$f" ]; then
+    arch=$SHARED/archive/teams/$RNAME/$1
+    [ "$2" -gt 1 ] && arch=$arch/$2
+    mkdir -p "$arch"
+    cp -p "$f" "$arch/settings.json.$(date -u +%Y%m%dT%H%M%SZ)"
+  fi
+  printf '%s\n' "$want" >"$f"
+  PLACED="$PLACED$d "
+  echo "$(name_of "$1" "$2"): settings placed"
 }
 
 # Other sessions in a seat's folder are copies (a resume of a running session forks one): an idle copy is
@@ -235,7 +281,8 @@ up_one() { # seat instance
     stop_copies "$seat" "$i" "${id#* }"
     acct=${id% *}
     id=${id#* }
-    if [[ $RELINKED == *" $acct "* ]]; then # just set up: restart it so it becomes reachable
+    # Just set up (reachable only after a restart) or its settings just placed (read only at start).
+    if [[ $RELINKED == *" $acct "* ]] || [[ $PLACED == *" $d "* ]]; then
       if [ "$(status_of "$n" "$acct")" = idle ]; then
         CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude stop "${id:0:8}" >/dev/null
         (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg --resume "$id" "/rename $n" >/dev/null)
@@ -395,14 +442,116 @@ attach() { # seat [instance]: claude attach under the login the seat runs on
   CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/${r% *} exec claude attach "$n"
 }
 
+# The seat-to-seat protocol (the owner, 12-03, decisions/0296 Changes; the order PROTOCOL-HOOK, aether5d
+# .ai/teams/productivity/devops/order-protocol-hook.md). A message to another seat, or a commit message,
+# carries its events as JSON lines, the last paragraph before any trailer block (cops README "## Commits");
+# each passes `cue vet` against <repo>/.ai/teams/protocol/<subject>.cue, the subject being the topic's first
+# part. A message also ends with From: and To: trailers; a commit may publish no event. Every refusal says why
+# and the shape, and is one line (time, who, reason, line 1) in .ai/teams/protocol-log.tsv.
+SHAPE='area: summary
+
+The body, in Markdown.
+
+{"schema":1,"topic":"<subject>/<id>","event":"<verb>","data":{}}
+
+From: seat=<you>
+To: seat=<them>'
+proto_subjects() {
+  local f s=""
+  for f in "$TEAMS"/protocol/*.cue; do if [ -f "$f" ]; then s="$s${s:+, }$(basename "$f" .cue)"; fi; done
+  echo "${s:-none}"
+}
+proto_refuse() { # who line-1 reason
+  printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$3" "$2" >>"$TEAMS/protocol-log.tsv"
+  printf 'protocol: refused: %s\nSubjects: %s (.ai/teams/protocol/<subject>.cue). A missing event or a bug in the protocol is reported as an issue opened. The shape:\n%s\n' \
+    "$3" "$(proto_subjects)" "$SHAPE" >&2
+  exit 2
+}
+blank() { [[ -z ${L[$1]//[[:space:]]/} ]]; }
+para_from() { # end: the first line of the paragraph that ends there
+  local i=$1
+  while ((i > 0)) && ! blank $((i - 1)); do i=$((i - 1)); done
+  echo "$i"
+}
+proto_check() { # kind (message or commit) who; the text on stdin
+  local kind=$1 who=$2 line first n s end i top subj err trailers="" K=()
+  local -a L
+  mapfile -t L
+  if [ "$kind" = commit ]; then # git's comment lines are not part of the message
+    for line in "${L[@]}"; do [[ $line == \#* ]] || K+=("$line"); done
+    L=(${K[@]+"${K[@]}"})
+  fi
+  while ((${#L[@]} > 0)) && blank $((${#L[@]} - 1)); do unset "L[$((${#L[@]} - 1))]"; done
+  first=${L[0]:-}
+  n=${#L[@]}
+  [ -d "$TEAMS/protocol" ] || proto_refuse "$who" "$first" "no protocol at $TEAMS/protocol"
+  ((n > 0)) || proto_refuse "$who" "" "an empty message"
+  end=$((n - 1))
+  s=$(para_from "$end")
+  if ((s > 0)); then
+    trailers=1
+    for ((i = s; i <= end; i++)); do [[ ${L[i]} =~ ^[A-Za-z][A-Za-z0-9-]*:\  ]] || trailers=""; done
+  fi
+  if [ -n "$trailers" ]; then
+    trailers=$(printf '%s\n' "${L[@]:s}")
+    end=$((s - 1))
+    while ((end > 0)) && blank "$end"; do end=$((end - 1)); done
+    s=$(para_from "$end")
+  fi
+  for ((i = 0; i < n; i++)); do
+    if { ((i < s)) || ((i > end)); } && [[ ${L[i]} == '{"schema"'* ]]; then
+      proto_refuse "$who" "$first" "an event line outside the last paragraph before the trailers (line $((i + 1)))"
+    fi
+  done
+  if [[ ${L[s]} != '{'* ]]; then
+    [ "$kind" = commit ] && return 0
+    proto_refuse "$who" "$first" "no event line in the last paragraph before the trailers"
+  fi
+  if [ "$kind" = message ]; then
+    if ! grep -q '^From: ' <<<"$trailers" || ! grep -q '^To: ' <<<"$trailers"; then
+      proto_refuse "$who" "$first" "a message ends with From: and To: trailers"
+    fi
+  fi
+  for ((i = s; i <= end; i++)); do
+    line=${L[i]}
+    top=$(jq -er 'if type == "object" and (.topic | type) == "string" then .topic else error end' <<<"$line" 2>/dev/null) ||
+      proto_refuse "$who" "$first" "not a JSON event (the last paragraph holds only event lines): $line"
+    subj=${top%%/*}
+    [ -f "$TEAMS/protocol/$subj.cue" ] || proto_refuse "$who" "$first" "unknown subject $subj in $top"
+    err=$(cue vet -c -d '#Event' "$TEAMS/protocol/$subj.cue" json: - <<<"$line" 2>&1 >/dev/null) ||
+      proto_refuse "$who" "$first" "$top $(jq -r '.event // "?"' <<<"$line"): $(head -1 <<<"$err")"
+  done
+}
+# The PreToolUse hook on SendMessage: a structured reply (an object) and a message to one's own parent
+# ("main") pass; a session outside a repo with a protocol is not checked.
+proto_hook() {
+  local in cwd
+  in=$(cat)
+  [ "$(jq -r '.tool_name // empty' <<<"$in")" = SendMessage ] || exit 0
+  jq -e '(.tool_input.message | type) == "string" and .tool_input.to != "main"' <<<"$in" >/dev/null || exit 0
+  cwd=$(jq -r '.cwd // empty' <<<"$in")
+  REPO=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null) || exit 0
+  TEAMS=$REPO/.ai/teams
+  [ -d "$TEAMS/protocol" ] || exit 0
+  proto_check message "${cwd#"$TEAMS"/}" < <(jq -r '.tool_input.message' <<<"$in")
+}
+
 REPO_ARG=.
 if [ "${1:-}" = -C ]; then
   REPO_ARG=${2:?$(usage)}
   shift 2
 fi
+if [ "${1:-}" = message-check ] && [ "${2:-}" = --hook ]; then
+  proto_hook
+  exit 0
+fi
 REPO=$(git -C "$REPO_ARG" rev-parse --show-toplevel 2>/dev/null) || die "not a git repo: $REPO_ARG"
 RNAME=$(basename "$REPO")
 TEAMS=$REPO/.ai/teams
+if [ "${1:-}" = message-check ]; then
+  if [ "${2:-}" = --commit ]; then proto_check commit commit <"${3:?$(usage)}"; else proto_check message stdin; fi
+  exit 0
+fi
 DOMAIN=$(domain)
 cmd=${1:-}
 shift || usage
