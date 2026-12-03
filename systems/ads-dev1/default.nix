@@ -366,6 +366,11 @@ mynixos.lib.mkSystem {
     ({ pkgs, ... }: {
       my.users.logger.apps.dev.tools.devenv.workspace.extraPackages = [ (pkgs.callPackage ../../pkgs/team { }) ];
     })
+    # prompt-terms (pkgs/prompt-terms): the UserPromptSubmit hook that looks up a message's uncommon
+    # words in the docs, team files, decisions, memory and conversations (decisions/0296 Changes 12-03).
+    ({ pkgs, ... }: {
+      home-manager.users.logger.home.packages = [ (pkgs.callPackage ../../pkgs/prompt-terms { }) ];
+    })
     # vogix's Liquid look on the desktop (LQS1, the owner's call; vogix >= 9570842). classic is vogix's default.
     { home-manager.users.logger.programs.vogix.appearance.look = "liquid"; }
 

@@ -39,16 +39,17 @@ out=$(hook "what is the RCA for aether5d")
 jq -e '.hookSpecificOutput.hookEventName == "UserPromptSubmit" and (.hookSpecificOutput.additionalContext | type == "string")' <<<"$out" >/dev/null && ok "output parses as the hook JSON" || no "json: $out"
 
 c=$(ctx "what is the RCA for aether5d")
-d=$(grep -n '^RCA → .*docs/rca.md:2' <<<"$c" | cut -d: -f1); e=$(grep -n 'decisions/0001.md:3' <<<"$c" | cut -d: -f1); m=$(grep -n 'mem/m.md:1' <<<"$c" | cut -d: -f1)
-[[ -n $d && -n $e && -n $m && $d -lt $e && $e -lt $m ]] && ok "hits most trusted first: docs, decisions, memory" || no "order: $c"
+r=$(grep "^RCA (" <<<"$c" || true)
+d=$(awk -v s="$r" 'BEGIN{print index(s,"docs/rca.md:2")}'); e=$(awk -v s="$r" 'BEGIN{print index(s,"decisions/0001.md:3")}'); m=$(awk -v s="$r" 'BEGIN{print index(s,"mem/m.md:1")}')
+[[ $d -gt 0 && $e -gt $d && $m -gt $e ]] && ok "one line per term, most trusted first: docs, decisions, memory" || no "order: $c"
 grep -q 'teams/t.md:1' <<<"$c" && ok ".ai/teams searched" || no "teams: $c"
-grep -q 'RCA · 2 uses in logger-flake' <<<"$c" && ok "conversation counts per team" || no "counts: $c"
-grep -qE 'convtext|again|decided|memory|seats' <<<"$c" && no "matched text printed: $c" || ok "no matched text, only locations and counts"
+grep -q "conversations: logger-flake 2" <<<"$c" && ok "conversation counts per team" || no "counts: $c"
+grep -qE "convtext|again|decided|memory" <<<"$c" && no "matched text printed: $c" || ok "no conversation, decision or memory text; one context line from the first place only"
 grep -qE 'github|secrets/|\.env|token|google-services|local\.properties|keystore' <<<"$c" && no "forbidden place searched: $c" || ok "no secrets, credential files or ~/Code/github"
 
 c=$(ctx "$(printf 'zeta%s ' 1 2 3 4 5 6 7 8)")
 n=$(wc -l <<<"$c")
-[[ $n -le 15 && $n -ge 10 ]] && ok "at most 15 lines ($n)" || no "lines: $n"
+[[ $n -le 15 && $n -ge 8 ]] && ok "at most 15 lines ($n)" || no "lines: $n"
 
 [[ -z $(hook "nothing qwertyzzz matches here") ]] && ok "nothing printed on no hits" || no "printed on no hits"
 
