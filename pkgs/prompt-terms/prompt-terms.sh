@@ -56,7 +56,7 @@ ranked() { # term dir...
 search() { # stdin: terms; stdout: one line per term
   local t d memory=$1 sources=() files places n first line ctx conv tierfiles
   mapfile -t T
-  for d in "$CODE"/logger/*/docs "$CODE"/logger/*/.ai/teams "$CODE"/aether-defense-systems/*/docs "$CODE"/aether-defense-systems/*/.ai/teams "$CODE"/logger/*/*/docs "$CODE"/aether-defense-systems/*/*/docs; do
+  for d in "$CODE"/logger/research "$CODE"/logger/articles "$CODE"/logger/*/docs "$CODE"/logger/*/.ai/teams "$CODE"/aether-defense-systems/*/docs "$CODE"/aether-defense-systems/*/.ai/teams "$CODE"/logger/*/*/docs "$CODE"/aether-defense-systems/*/*/docs; do
     [[ -d $d ]] && sources+=("$d")
   done
   for t in "${T[@]}"; do
