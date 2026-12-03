@@ -7,7 +7,7 @@
     # every host (the Linux boxes and the Mac). To iterate on the DSL locally:
     #   nixos-rebuild/darwin-rebuild ... --override-input mynixos ~/Code/mynixos
     mynixos = {
-      url = "github:i-am-logger/mynixos";
+      url = "git+file:///home/logger/Code/logger/mynixos?rev=a3b5e7b36d5676351e4a933a5819839ba9ab0df5"; # the local checkout
       # vogix comes from flake's own input below (owner, 2026-11-28).
       inputs.vogix.follows = "vogix";
     };
@@ -17,7 +17,7 @@
     # it, and vogix's inputs follow mynixos's as mynixos sets them, so the lock
     # keeps one nixpkgs and one home-manager.
     vogix = {
-      url = "github:i-am-logger/vogix/4b9a6417596b9cb9beb15e8fa6e1eeea1b094e78";
+      url = "git+file:///home/logger/Code/logger/vogix?rev=4a8fc91fd9ae1bae581af6ffdd85fa4af9553c3c"; # the local checkout
       inputs = {
         nixpkgs.follows = "mynixos/nixpkgs";
         home-manager.follows = "mynixos/home-manager";

@@ -362,6 +362,10 @@ mynixos.lib.mkSystem {
     ({ pkgs, ... }: {
       home-manager.users.logger.home.packages = [ (pkgs.callPackage ../../pkgs/account-balance { }) ];
     })
+    # team (pkgs/team): a repo's .ai/teams seats as background sessions, on PATH under ~/Code.
+    ({ pkgs, ... }: {
+      my.users.logger.apps.dev.tools.devenv.workspace.extraPackages = [ (pkgs.callPackage ../../pkgs/team { }) ];
+    })
     # vogix's Liquid look on the desktop (LQS1, the owner's call; vogix >= 9570842). classic is vogix's default.
     { home-manager.users.logger.programs.vogix.appearance.look = "liquid"; }
 

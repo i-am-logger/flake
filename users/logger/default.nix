@@ -62,6 +62,8 @@
     # Markdown, TOML and YAML; project-specific ones come from each project.
     dev.tools.devenv.workspace = {
       directory = "Code";
+      # team's org-to-login-domain map (pkgs/team/team.sh), exported under ~/Code.
+      env.TEAM_ORGS = "logger=myoslabs.com aether-defense-systems=aetherdefensesystems.com";
       packages = [
         "gh"
         "glab"
