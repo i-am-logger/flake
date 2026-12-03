@@ -129,6 +129,8 @@
         account-balance = self.nixosConfigurations.ads-dev1.pkgs.callPackage ./pkgs/account-balance { };
         # team: a repo's .ai/teams seats as background Claude sessions (decisions/0296, 12-03).
         team = pkgs.callPackage ./pkgs/team { };
+        # prompt-terms: a UserPromptSubmit hook, a prompt's uncommon words looked up in docs, decisions, memory.
+        prompt-terms = pkgs.callPackage ./pkgs/prompt-terms { };
       }
       // (
         # The container roles, as images. They are not nixosConfigurations (see
@@ -157,6 +159,8 @@
         account-balance = pkgs.callPackage ./pkgs/account-balance/check.nix { };
         # team against a stub claude: bootstrap, up/down/resume, names, scale, move, org logins.
         team = pkgs.callPackage ./pkgs/team/check.nix { };
+        # prompt-terms on a fake tree: terms, trust order, 15 lines, counts only, no secrets, 2 s.
+        prompt-terms = pkgs.callPackage ./pkgs/prompt-terms/check.nix { };
 
         # account-balance keeps moves.log and the rest in
         # ~/.local/state/account-balance, and /home is tmpfs: one of logger's
