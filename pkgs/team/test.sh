@@ -70,7 +70,7 @@ check "the lead starts as demo-lead in its folder on cdev2" 'grep -q "^$A/cdev2|
 # 2. Up again: a running seat is left alone.
 "$TEAM" -C "$R" up >"$T/out" 2>&1
 check "up skips a running seat" '[ "$(starts)" = 1 ] && grep -q "demo-lead.*running" "$T/out"'
-check "status shows it running" '"$TEAM" -C "$R" status | grep -q "demo-lead.*cdev2@myoslabs.com.*running"'
+check "status shows it running" '"$TEAM" -C "$R" status | grep -q "demo-lead .*auto .*running"'
 check "nothing written into .ai/teams but seat.toml" '[ "$(find "$R/.ai/teams" -type f | wc -l)" = 1 ]'
 
 # 3. Down stops it; up resumes the same session by id, with no other flags (flags start a copy).
@@ -101,6 +101,14 @@ check "move writes the account" 'grep -q "^account = \"cdev1@myoslabs.com\"$" "$
 
 # 7. A login of another org is refused (work repos only work logins).
 if "$TEAM" -C "$R" move lead cdev9@aetherdefensesystems.com >/dev/null 2>&1; then no "another org's login is refused"; else ok "another org's login is refused"; fi
+
+# 7b. Every login shows every transcript, so the path names no login: an explicit seat runs where seat.toml
+#     says, and a resumed auto seat takes the login with the least use now.
+check "status names the seat's login" '"$TEAM" -C "$R" status lead | grep -q "demo-lead .*cdev1@myoslabs.com"'
+printf 'cdev1@myoslabs\t10\tx\ncdev2@myoslabs\t50\tx\n' >"$TEAM_USAGE"
+"$TEAM" -C "$R" down engineering/core >/dev/null
+"$TEAM" -C "$R" up engineering/core >/dev/null
+check "an auto seat resumes on the login with the least use" 'tail -1 "$STUB_LOG" | grep -qE "^$A/cdev1\|$C\|--bg --resume "'
 
 # 8. Auto with no login under the room line refuses to start a new seat.
 printf 'cdev1@myoslabs\t90\tx\ncdev2@myoslabs\t96\tx\n' >"$TEAM_USAGE"

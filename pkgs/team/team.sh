@@ -108,18 +108,18 @@ running_id() {
   jq -r --arg n "$1" '[.[] | select(.name == $n)][0].sessionId // empty' <<<"$AGENTS"
 }
 
-# The newest transcript of a folder under any of the domain's logins: "<account> <session id>".
+# The newest transcript of a folder: its session id. Every login's projects/ is one folder, so the path
+# names no login: a seat's login is its seat.toml account, or auto_login for "auto" (head's review item 2).
 transcript() {
   local p=${1//[^a-zA-Z0-9]/-} f
   f=$(find "$ACCOUNTS/$DOMAIN"/*/projects/"$p" -maxdepth 1 -name '*.jsonl' -printf '%T@ %p\n' 2>/dev/null |
     sort -n | tail -1 | cut -d' ' -f2-) || true
   [ -n "$f" ] || return 0
-  f=${f#"$ACCOUNTS/$DOMAIN"/}
-  echo "${f%%/*} $(basename "$f" .jsonl)"
+  basename "$f" .jsonl
 }
 
 up_one() { # seat instance
-  local seat=$1 i=$2 n d id acct want t
+  local seat=$1 i=$2 n d id acct want
   n=$(name_of "$seat" "$i")
   d=$(dir_of "$seat" "$i")
   id=$(running_id "$n")
@@ -129,19 +129,12 @@ up_one() { # seat instance
   fi
   mkdir -p "$d"
   want=$(get "$TEAMS/$seat/seat.toml" account)
-  t=$(transcript "$d")
-  if [ -n "$t" ]; then
-    acct=${t% *}
-    id=${t#* }
-    if [ "${want:-auto}" = auto ]; then
-      [ "$(use_of "$acct" | cut -d. -f1)" -lt "$ROOM" ] || acct=$(auto_login)
-    else
-      acct=$(login "$want")
-    fi
+  if [ "${want:-auto}" = auto ]; then acct=$(auto_login); else acct=$(login "$want"); fi
+  id=$(transcript "$d")
+  if [ -n "$id" ]; then
     (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg --resume "$id" "$RESUME_PROMPT" >/dev/null)
     echo "$n resumed ${id:0:8} on $acct@$DOMAIN"
   else
-    if [ "${want:-auto}" = auto ]; then acct=$(auto_login); else acct=$(login "$want"); fi
     (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg -n "$n" \
       --model "$(get "$TEAMS/$seat/seat.toml" model)" --effort "$(get "$TEAMS/$seat/seat.toml" effort)" \
       "$START_PROMPT" >/dev/null)
@@ -174,26 +167,16 @@ each() { # verb filter
 }
 
 status_one() {
-  local n id t acct state
+  local n id acct state=running
   n=$(name_of "$1" "$2")
   agents
   id=$(running_id "$n")
   acct=$(get "$TEAMS/$1/seat.toml" account)
-  [ "$acct" = auto ] || acct=${acct%@*}
-  if [ -n "$id" ]; then
-    state=running
-    t=$(transcript "$(dir_of "$1" "$2")")
-    [ -n "$t" ] && acct=${t% *}
-  else
-    t=$(transcript "$(dir_of "$1" "$2")")
-    if [ -n "$t" ]; then
-      state=stopped
-      id=${t#* }
-      acct=${t% *}
-    else state=new; fi
+  if [ -z "$id" ]; then
+    id=$(transcript "$(dir_of "$1" "$2")")
+    if [ -n "$id" ]; then state=stopped; else state=new; fi
   fi
-  [ "$acct" = auto ] || acct=$acct@$DOMAIN
-  printf '%-36s %-28s %-8s %s\n' "$n" "$acct" "$state" "${id:0:8}"
+  printf '%-36s %-28s %-8s %s\n' "$n" "${acct:-auto}" "$state" "${id:0:8}"
 }
 
 bootstrap() {
