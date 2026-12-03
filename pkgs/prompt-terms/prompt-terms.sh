@@ -118,4 +118,5 @@ fi
 ((rc == 0)) || exit 0
 out=$(printf '%s\n' "$out" | sed -n '1,15p')
 [[ -n $out ]] || exit 0
+out=$(printf "%s\n%s" "Related records for words in this message (prompt-terms): read the ones that apply before answering; ignore the rest." "$out")
 jq -n --arg c "$out" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
