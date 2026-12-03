@@ -2,7 +2,7 @@
 # Tests for team (pkgs/team/team.sh) against a stub claude: no test starts a real session.
 # Usage: test.sh <path to team>
 # check() evals its condition when it runs, so the single quotes and the names it reads are meant.
-# shellcheck disable=SC2016,SC2034
+# shellcheck disable=SC2016,SC2034,SC2329
 set -euo pipefail
 TEAM=$(realpath "$1")
 T=$(mktemp -d)
@@ -75,6 +75,7 @@ check "nothing written into .ai/teams but seat.toml" '[ "$(find "$R/.ai/teams" -
 
 # 3. Down stops it; up resumes the same session by id, with no other flags (flags start a copy).
 id=$(jq -r '.[0].sessionId' "$STUB_AGENTS")
+touch "$LEAD/handoff.md" # the seat's hand-off: down stops an idle seat only after one (5b)
 "$TEAM" -C "$R" down >/dev/null
 check "down stops it by short id" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && [ "$(jq length "$STUB_AGENTS")" = 0 ]'
 check "status shows it stopped" '"$TEAM" -C "$R" status | grep -q "demo-lead.*stopped"'
@@ -94,6 +95,7 @@ a=$(grep -c "|agents --json$" "$STUB_LOG")
 check "up asks claude agents once for three seats" '[ $(($(grep -c "|agents --json$" "$STUB_LOG") - a)) = 1 ]'
 
 # 5. Scale down stops the extra instance and writes instances.
+touch "$C/2/handoff.md"
 "$TEAM" -C "$R" scale engineering/core 1 >/dev/null
 check "scale 1 stops core-2" '! jq -e "any(.name == \"demo-engineering-core-2\")" "$STUB_AGENTS" >/dev/null && jq -e "any(.name == \"demo-engineering-core\")" "$STUB_AGENTS" >/dev/null'
 check "scale writes instances = 1" 'grep -q "^instances = 1$" "$C/seat.toml"'
@@ -111,9 +113,37 @@ if "$TEAM" -C "$R" move lead cdev9@aetherdefensesystems.com >/dev/null 2>&1; the
 #     says, and a resumed auto seat takes the login with the least use now.
 check "status names the seat's login" '"$TEAM" -C "$R" status lead | grep -q "demo-lead .*cdev1@myoslabs.com"'
 printf 'cdev1@myoslabs\t10\tx\ncdev2@myoslabs\t50\tx\n' >"$TEAM_USAGE"
+touch "$C/handoff.md"
 "$TEAM" -C "$R" down engineering/core >/dev/null
 "$TEAM" -C "$R" up engineering/core >/dev/null
 check "an auto seat resumes on the login with the least use" 'tail -1 "$STUB_LOG" | grep -qE "^$A/cdev1\|$C\|--bg --resume "'
+
+# 7c. Hand-off first (head's item 5): a busy seat is never stopped; an idle one only after a fresh handoff.md,
+#     asked for through TEAM_SEND and waited for; --force stops it as it is. The status is claude agents --json's.
+setst() { jq --arg n "$1" --arg s "$2" 'map(if .name == $n then .status = $s else . end)' "$STUB_AGENTS" >"$STUB_AGENTS.n" && mv "$STUB_AGENTS.n" "$STUB_AGENTS"; }
+running() { jq -e --arg n "$1" 'any(.name == $n)' "$STUB_AGENTS" >/dev/null; }
+touch "$LEAD/handoff.md"
+setst demo-lead busy
+if "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then no "down refuses a busy seat"; else
+  check "down leaves a busy seat running, even with a fresh hand-off" 'running demo-lead && grep -q "demo-lead busy: not stopped" "$T/out"'; fi
+check "a skipped seat gets a hand-off note in its folder" 'grep -q "write your handoff.md" "$LEAD/handoff.ask"'
+if "$TEAM" -C "$R" move lead cdev2@myoslabs.com >"$T/out" 2>&1; then no "move refuses a busy seat"; else
+  check "move leaves a busy seat where it is" 'running demo-lead && grep -q "^account = \"cdev1@myoslabs.com\"$" "$LEAD/seat.toml"'; fi
+setst demo-lead idle
+touch -d '1 hour ago' "$LEAD/handoff.md"
+if "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then no "down refuses an idle seat with no fresh hand-off"; else
+  check "an idle seat with an old hand-off and no sender stays up" 'running demo-lead && grep -q "no handoff.md from the last" "$T/out"'; fi
+printf '#!%s\necho "$1|$2" >>"%s"\n' "$(command -v bash)" "$T/sent" >"$T/bin/send-silent"
+printf '#!%s\necho "$1|$2" >>"%s"\ntouch "%s/handoff.md"\n' "$(command -v bash)" "$T/sent" "$LEAD" >"$T/bin/send-answers"
+chmod +x "$T/bin/send-silent" "$T/bin/send-answers"
+if TEAM_SEND=send-silent TEAM_HANDOFF_WAIT=1 TEAM_POLL=0.2 "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then no "no hand-off in time: not stopped"; else
+  check "asked through TEAM_SEND, no hand-off in time: left up" 'running demo-lead && grep -q "^demo-lead|team down: write your handoff.md" "$T/sent" && grep -q "wrote no hand-off in 1s" "$T/out"'; fi
+TEAM_SEND=send-answers TEAM_POLL=0.2 "$TEAM" -C "$R" down lead >"$T/out" 2>&1 || no "down after the hand-off exits 0: $(cat "$T/out")"
+check "a seat that writes its hand-off when asked is then stopped" '! running demo-lead && grep -q "demo-lead stopped" "$T/out"'
+"$TEAM" -C "$R" up lead >/dev/null
+setst demo-lead busy
+"$TEAM" -C "$R" down --force lead >/dev/null 2>&1 || no "down --force exits 0"
+check "--force stops a busy seat" '! running demo-lead'
 
 # 8. Auto with no login under the room line refuses to start a new seat.
 printf 'cdev1@myoslabs\t90\tx\ncdev2@myoslabs\t96\tx\n' >"$TEAM_USAGE"
