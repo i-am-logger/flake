@@ -73,13 +73,16 @@ search() { # stdin: terms; stdout: one line per term
     done
     n=${#files[@]}
     ((n <= MAXFILES)) || continue
-    conv=$({ "$RG" -F -S -c "${W[@]}" --no-messages --no-ignore-parent -g "*.jsonl" -e "$t" -- "$PROJECTS" 2>/dev/null || true; } |
-      awk -v root="$PROJECTS/" '
-        { i = match($0, /:[0-9]+$/); if (!i) next; c = substr($0, i + 1); p = substr($0, 1, i - 1)
-          sub("^" root, "", p); split(p, a, "/"); f = a[1]; sub(/^-home-[^-]+-Code-/, "", f); sub(/--ai-teams.*/, "", f)
-          C[f] += c }
-        END { for (f in C) printf "%d %s\n", C[f], f }' | sort -k1,1nr | sed -n '1,3p' |
-      awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $2, $1 }')
+    # The sessions that discussed the term most, by their own session name: they hold the knowledge.
+    conv=""
+    while IFS=$'\t' read -r c p; do
+      name=$("$RG" -o -N --no-messages '"customTitle":"[^"]*"' -- "$p" 2>/dev/null | sed -n '$p' | sed -E 's/.*:"(.*)"/\1/' || true)
+      if [[ -z $name ]]; then name=${p#"$PROJECTS"/}; name=${name%%/*}; name=${name#-home-*-Code-}; fi
+      conv+="${conv:+, }$name ($c)"
+    done < <({ "$RG" -F -S -c "${W[@]}" --no-messages --no-ignore-parent -g '*.jsonl' -g '!**/subagents/**' -e "$t" -- "$PROJECTS" 2>/dev/null || true; } |
+      awk -v self="${PROMPT_TERMS_SELF:-}" '{ i = match($0, /:[0-9]+$/); if (!i) next; p = substr($0, 1, i - 1)
+        if (p != self) printf "%s\t%s\n", substr($0, i + 1), p }' |
+      sort -t $'\t' -k1,1nr | sed -n '1,3p')
     ((n > 0)) || [[ -n $conv ]] || continue
     places=""
     if ((n > 0)); then
@@ -95,7 +98,7 @@ search() { # stdin: terms; stdout: one line per term
     fi
     printf '%s (%d files)' "$t" "$n"
     [[ -z $places ]] || printf ' → %s' "$places"
-    [[ -z $conv ]] || printf ' · conversations: %s' "$conv"
+    [[ -z $conv ]] || printf ' · sessions: %s' "$conv"
     printf '\n'
   done
 }
@@ -103,7 +106,12 @@ search() { # stdin: terms; stdout: one line per term
 if [[ ${1:-} == --terms ]]; then terms; exit 0; fi
 if [[ ${1:-} == --search ]]; then search "$2"; exit 0; fi
 input=$(cat)
+# A message from another session is not the owner's: no lookup.
+[[ $(jq -r '.prompt // empty' <<<"$input" | sed -n '1p') != "<cross-session-message"* ]] || exit 0
 mem=${PROMPT_TERMS_MEMORY:-$(jq -r '.transcript_path // empty' <<<"$input" | xargs -r dirname)/memory}
+# The asking session's own conversation is not someone to ask.
+PROMPT_TERMS_SELF=$(jq -r '.transcript_path // empty' <<<"$input")
+export PROMPT_TERMS_SELF
 mapfile -t found < <(terms <<<"$input")
 ((${#found[@]})) || exit 0
 start=$(date +%s%N)
@@ -118,5 +126,5 @@ fi
 ((rc == 0)) || exit 0
 out=$(printf '%s\n' "$out" | sed -n '1,15p')
 [[ -n $out ]] || exit 0
-out=$(printf "%s\n%s" "Related records for words in this message (prompt-terms): read the ones that apply before answering; ignore the rest." "$out")
+out=$(printf "%s\n%s" "These results show the knowledge we have, from all the teams and sessions we have or had, on words in this message (prompt-terms). It may be worth reaching out to the sessions named, or reading into these files, before answering or acting." "$out")
 jq -n --arg c "$out" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'

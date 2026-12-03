@@ -43,7 +43,7 @@ r=$(grep "^RCA (" <<<"$c" || true)
 d=$(awk -v s="$r" 'BEGIN{print index(s,"docs/rca.md:2")}'); e=$(awk -v s="$r" 'BEGIN{print index(s,"decisions/0001.md:3")}'); m=$(awk -v s="$r" 'BEGIN{print index(s,"mem/m.md:1")}')
 [[ $d -gt 0 && $e -gt $d && $m -gt $e ]] && ok "one line per term, most trusted first: docs, decisions, memory" || no "order: $c"
 grep -q 'teams/t.md:1' <<<"$c" && ok ".ai/teams searched" || no "teams: $c"
-grep -q "conversations: logger-flake 2" <<<"$c" && ok "conversation counts per team" || no "counts: $c"
+grep -q "sessions: logger-flake (2)" <<<"$c" && ok "the sessions that discussed it, with their hits" || no "counts: $c"
 grep -qE "convtext|again|decided|memory" <<<"$c" && no "matched text printed: $c" || ok "no conversation, decision or memory text; one context line from the first place only"
 grep -qE 'github|secrets/|\.env|token|google-services|local\.properties|keystore' <<<"$c" && no "forbidden place searched: $c" || ok "no secrets, credential files or ~/Code/github"
 
