@@ -5,12 +5,16 @@
 # shellcheck disable=SC2016,SC2034,SC2329
 set -euo pipefail
 TEAM=$(realpath "$1")
-T=$(mktemp -d)
+# Scratch under the role's build folder, never /tmp (product's note; the nix check's HOME is its own TMPDIR).
+B=${TEAM_TEST_DIR:-$HOME/Code/logger/.build/flake-myoslabs/team-test}
+mkdir -p "$B"
+T=$(mktemp -d "$B/XXXXXX")
 trap 'rm -rf "$T"' EXIT
 fail=0
 ok() { echo "ok   $1"; }
 no() { echo "FAIL $1"; fail=1; }
 check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
+check "scratch is not under /tmp (product's note)" '[[ $T != /tmp/* ]]'
 
 export HOME=$T/home TEAM_CODE=$T/home/Code TEAM_ACCOUNTS=$T/home/.claude/accounts
 export TEAM_USAGE=$T/usage.tsv STUB_LOG=$T/claude.log STUB_AGENTS=$T/agents.json
