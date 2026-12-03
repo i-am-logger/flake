@@ -60,6 +60,8 @@ chmod +x "$T/bin/claude"
 export PATH=$T/bin:$PATH
 
 R=$TEAM_CODE/logger/demo
+TPL=$TEAM_CODE/.ai/team/head/templates/lead/CLAUDE.md
+mkdir -p "$(dirname "$TPL")" && echo "# lead template" >"$TPL"
 mkdir -p "$R" && git -C "$R" init -q
 A=$TEAM_ACCOUNTS/myoslabs.com
 LEAD=$R/.ai/teams/lead
@@ -69,13 +71,15 @@ starts() { grep -c -- "--bg" "$STUB_LOG" || true; }
 "$TEAM" -C "$R" up >"$T/out" 2>&1 || no "bootstrap exits 0: $(cat "$T/out")"
 check "bootstrap writes lead/seat.toml" '[ -f "$LEAD/seat.toml" ] && grep -q "^account = \"auto\"" "$LEAD/seat.toml"'
 check "seat.toml holds only account, model, effort, instances" '[ "$(cut -d" " -f1 "$LEAD/seat.toml" | sort | tr "\n" " ")" = "account effort instances model " ]'
+check "bootstrap copies head's lead template to lead/CLAUDE.md" 'cmp -s "$TPL" "$LEAD/CLAUDE.md"'
+check "bootstrap keeps .ai/ out of git (info/exclude)" 'grep -qx ".ai/" "$R/.git/info/exclude"'
 check "the lead starts as demo-lead in its folder on cdev2" 'grep -q "^$A/cdev2|$LEAD|--bg -n demo-lead --model claude-opus-5-5 --effort xhigh" "$STUB_LOG"'
 
 # 2. Up again: a running seat is left alone.
 "$TEAM" -C "$R" up >"$T/out" 2>&1
 check "up skips a running seat" '[ "$(starts)" = 1 ] && grep -q "demo-lead.*running" "$T/out"'
 check "status shows it running" '"$TEAM" -C "$R" status | grep -q "demo-lead .*auto .*running"'
-check "nothing written into .ai/teams but seat.toml" '[ "$(find "$R/.ai/teams" -type f | wc -l)" = 1 ]'
+check "nothing written into .ai/teams but seat.toml and CLAUDE.md" '[ "$(find "$R/.ai/teams" -type f | wc -l)" = 2 ]'
 
 # 3. Down stops it; up resumes the same session by id, with no other flags (flags start a copy).
 id=$(jq -r '.[0].sessionId' "$STUB_AGENTS")
@@ -164,5 +168,11 @@ if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto refuses a s
 rm "$TEAM_USAGE"
 if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto refuses with no accounts file"; else
   check "auto refuses with no accounts file" '[ "$(starts)" = "$n" ] && grep -q "auto needs $TEAM_USAGE" "$T/out"'; fi
+
+# 9. No lead template: bootstrap refuses and writes nothing (head's item 6).
+R2=$TEAM_CODE/logger/demo2
+mkdir -p "$R2" && git -C "$R2" init -q
+if TEAM_LEAD_TEMPLATE=$T/none "$TEAM" -C "$R2" up >"$T/out" 2>&1; then no "no template: bootstrap refuses"; else
+  check "no template: bootstrap refuses and writes nothing" '[ ! -e "$R2/.ai" ] && grep -q "no lead template" "$T/out"'; fi
 
 exit $fail

@@ -15,6 +15,7 @@ ACCOUNTS=${TEAM_ACCOUNTS:-$HOME/.claude/accounts}
 USAGE=${TEAM_USAGE:-$CODE/logger/ledger/accounts.tsv}
 ORGS=${TEAM_ORGS:-logger=myoslabs.com aether-defense-systems=aetherdefensesystems.com}
 ROOM=${TEAM_ROOM:-80}
+TEMPLATE=${TEAM_LEAD_TEMPLATE:-$CODE/.ai/team/head/templates/lead/CLAUDE.md} # head writes it
 MAX_AGE=${TEAM_USAGE_MAX_AGE:-21600} # seconds: auto reads no accounts file older than this (head's item 3)
 RESUME_PROMPT="team up: resumed. Read your handoff.md and carry on."
 HANDOFF_PROMPT="team down: write your handoff.md now (where you are, the next step, open questions); you are stopped after it."
@@ -236,10 +237,16 @@ status_one() {
 }
 
 bootstrap() {
+  local ex
   [ -n "$(seats)" ] && return
+  [ -f "$TEMPLATE" ] || die "no lead template $TEMPLATE: a new lead needs its CLAUDE.md"
   mkdir -p "$TEAMS/lead"
+  cp "$TEMPLATE" "$TEAMS/lead/CLAUDE.md"
+  ex=$(git -C "$REPO" rev-parse --absolute-git-dir)/info/exclude
+  mkdir -p "$(dirname "$ex")"
+  grep -qx '.ai/' "$ex" 2>/dev/null || echo '.ai/' >>"$ex"
   printf 'account = "auto"\nmodel = "claude-opus-5-5"\neffort = "xhigh"\ninstances = 1\n' >"$TEAMS/lead/seat.toml"
-  echo "$RNAME-lead: bootstrapped .ai/teams/lead/seat.toml"
+  echo "$RNAME-lead: bootstrapped .ai/teams/lead/{seat.toml,CLAUDE.md}; .ai/ in .git/info/exclude"
 }
 
 scale() { # seat n
