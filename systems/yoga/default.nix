@@ -60,6 +60,7 @@ let
     ciReportsFrom = "http://radicle-yoga-x64-builder.tail46cce1.ts.net:8782/";
     avatarDefault = ../../users/logger/avatar.png;
     avatarsByEmail."i-am-logger@users.noreply.github.com" = ../../users/logger/avatar.png;
+    avatarsByEmail."1440852+i-am-logger@users.noreply.github.com" = ../../users/logger/avatar.png;
   };
 
   radicleBuilder = import ../radicle-builder {

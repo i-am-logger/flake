@@ -11,9 +11,9 @@
 # "whatever this platform normally does", it belongs to a mynixos default, not
 # here.
 {
-  fullName = "Ido Samuelson";
+  fullName = "Logger";
   description = "whistleblower";
-  email = "i-am-logger@users.noreply.github.com";
+  email = "1440852+i-am-logger@users.noreply.github.com";
 
   github.username = "i-am-logger";
 
