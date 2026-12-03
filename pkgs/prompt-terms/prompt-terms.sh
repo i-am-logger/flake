@@ -25,7 +25,7 @@ let's going made said says tell told used using uses look looks seem seems work 
 NOSEARCH=(--hidden --no-messages --no-ignore-parent -g '!secrets/' -g '!*secret*' -g '!.env*' -g '!*.keystore'
   -g '!*.jks' -g '!google-services.json' -g '!local.properties' -g '!*.key' -g '!*.pem'
   -g '!*token*' -g '!*credential*' -g '!id_*' -g '!*.age' -g '!.decision-check/' -g '!*.draft.*'
-  -g '!**/research/sources/**' -g '!**/assets/**' -g '!*.svg' -g '!*.png' -g '!*.jpg' -g '!*.pdf' -g '!*.html')
+  -g '!**/research/sources/**' -g '!**/assets/**' -g '!*.svg' -g '!*.png' -g '!*.jpg' -g '!*.pdf' -g '!**/archive/**')
 
 terms() { # stdin: the hook JSON; stdout: at most 8 terms, one per line, in prompt order
   local extra=""
@@ -56,7 +56,7 @@ ranked() { # term dir...
 search() { # stdin: terms; stdout: one line per term
   local t d memory=$1 sources=() files places n first line ctx conv tierfiles
   mapfile -t T
-  for d in "$CODE"/logger/*/docs "$CODE"/logger/*/.ai/teams "$CODE"/aether-defense-systems/*/docs "$CODE"/aether-defense-systems/*/.ai/teams; do
+  for d in "$CODE"/logger/*/docs "$CODE"/logger/*/.ai/teams "$CODE"/aether-defense-systems/*/docs "$CODE"/aether-defense-systems/*/.ai/teams "$CODE"/logger/*/*/docs "$CODE"/aether-defense-systems/*/*/docs; do
     [[ -d $d ]] && sources+=("$d")
   done
   for t in "${T[@]}"; do
