@@ -117,4 +117,13 @@ n=$(starts)
 if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto with no room refuses"; else
   check "auto with no room refuses" '[ "$(starts)" = "$n" ] && grep -q "no myoslabs.com login with room" "$T/out"'; fi
 
+# 8b. Auto refuses an accounts file older than TEAM_USAGE_MAX_AGE (6h) or missing, naming it; head's item 3.
+printf 'cdev1@myoslabs\t10\tx\n' >"$TEAM_USAGE" && touch -d '2 days ago' "$TEAM_USAGE"
+n=$(starts)
+if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto refuses a stale accounts file"; else
+  check "auto refuses a stale accounts file" '[ "$(starts)" = "$n" ] && grep -q "$TEAM_USAGE: it is 48h old" "$T/out"'; fi
+rm "$TEAM_USAGE"
+if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto refuses with no accounts file"; else
+  check "auto refuses with no accounts file" '[ "$(starts)" = "$n" ] && grep -q "auto needs $TEAM_USAGE" "$T/out"'; fi
+
 exit $fail

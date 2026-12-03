@@ -15,6 +15,7 @@ ACCOUNTS=${TEAM_ACCOUNTS:-$HOME/.claude/accounts}
 USAGE=${TEAM_USAGE:-$CODE/logger/ledger/accounts.tsv}
 ORGS=${TEAM_ORGS:-logger=myoslabs.com aether-defense-systems=aetherdefensesystems.com}
 ROOM=${TEAM_ROOM:-80}
+MAX_AGE=${TEAM_USAGE_MAX_AGE:-21600} # seconds: auto reads no accounts file older than this (head's item 3)
 RESUME_PROMPT="team up: resumed. Read your handoff.md and carry on."
 START_PROMPT="team up: you are this seat. Read your CLAUDE.md, then your handoff.md if there is one."
 
@@ -58,7 +59,10 @@ use_of() {
 
 # The domain's login with the least use under ROOM.
 auto_login() {
-  local d best="" bp=101 p
+  local d best="" bp=101 p age
+  [ -f "$USAGE" ] || die "auto needs $USAGE, and there is none"
+  age=$(($(date +%s) - $(stat -c %Y "$USAGE")))
+  [ "$age" -le "$MAX_AGE" ] || die "auto won't read $USAGE: it is $((age / 3600))h old (more than $((MAX_AGE / 3600))h)"
   for d in "$ACCOUNTS/$DOMAIN"/*/; do
     [ -d "$d" ] || continue
     d=$(basename "$d")
