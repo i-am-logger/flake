@@ -64,7 +64,7 @@ mynixos.lib.mkSystem {
   # No hardware profile to derive an architecture from, so it is named.
   system = "x86_64-linux";
 
-  my = [{
+  my = [ (import ../openssh-key-exchange.nix){
     system.hostname = name;
 
     # Its own tailnet node. Tagged, because an OAuth-registered node must be and

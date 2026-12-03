@@ -17,7 +17,7 @@
 
 mynixos.lib.mkSystem {
 
-  my = [
+  my = [ (import ../openssh-key-exchange.nix)
     {
       system = {
         update.scripts = [

@@ -80,7 +80,7 @@ in
 mynixos.lib.mkSystem {
 
   # Direct mynixos configuration
-  my = [
+  my = [ (import ../openssh-key-exchange.nix)
     {
       # System configuration
       system = {

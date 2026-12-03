@@ -7,7 +7,7 @@
     # every host (the Linux boxes and the Mac). To iterate on the DSL locally:
     #   nixos-rebuild/darwin-rebuild ... --override-input mynixos ~/Code/mynixos
     mynixos = {
-      url = "git+file:///home/logger/Code/logger/mynixos?rev=569091cf13e96d9946c3193ccbf67a4757179f4b"; # the local checkout
+      url = "git+file:///home/logger/Code/logger/mynixos?rev=aadd02a430c57bc8831029000411f0ebb53eb125"; # the local checkout
       # vogix comes from flake's own input below (owner, 2026-11-28).
       inputs.vogix.follows = "vogix";
     };

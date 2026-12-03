@@ -3,7 +3,7 @@
 mynixos.lib.mkSystem {
 
   # Direct mynixos configuration
-  my = [
+  my = [ (import ../openssh-key-exchange.nix)
     {
       # System configuration
       # Windows dual-boot: local-time hardware clock + NTFS support.

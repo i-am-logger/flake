@@ -62,7 +62,7 @@ in
 mynixos.lib.mkSystem {
   system = "x86_64-linux";
 
-  my = [{
+  my = [ (import ../openssh-key-exchange.nix){
     system.hostname = "radicle-${host}-${lane}-builder";
 
     # Tag the builders: reach on a tailnet is entirely ACL policy, and an
