@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Tests for team (pkgs/team/team.sh) against a stub claude: no test starts a real session.
+# Usage: test.sh <path to team>
+# check() evals its condition when it runs, so the single quotes and the names it reads are meant.
+# shellcheck disable=SC2016,SC2034
+set -euo pipefail
+TEAM=$(realpath "$1")
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+fail=0
+ok() { echo "ok   $1"; }
+no() { echo "FAIL $1"; fail=1; }
+check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
+
+export HOME=$T/home TEAM_CODE=$T/home/Code TEAM_ACCOUNTS=$T/home/.claude/accounts
+export TEAM_USAGE=$T/usage.tsv STUB_LOG=$T/claude.log STUB_AGENTS=$T/agents.json
+mkdir -p "$T/bin" "$TEAM_ACCOUNTS"/myoslabs.com/{cdev1,cdev2} "$TEAM_ACCOUNTS"/aetherdefensesystems.com/cdev9
+printf 'cdev1@myoslabs\t90\tDec 6\nx\ncdev2@myoslabs\t10\tDec 6\n' >"$TEAM_USAGE"
+echo '[]' >"$STUB_AGENTS"
+: >"$STUB_LOG"
+
+# The stub: logs "<config dir>|<cwd>|<args>"; --bg writes a transcript and lists the session as running;
+# --resume keeps the id and the name it had; stop drops it from the list.
+echo "#!$(command -v bash)" >"$T/bin/claude" # the Nix sandbox has no /usr/bin/env
+cat >>"$T/bin/claude" <<'EOF'
+set -euo pipefail
+echo "${CLAUDE_CONFIG_DIR:-}|$PWD|$*" >>"$STUB_LOG"
+case "$1" in
+  agents) cat "$STUB_AGENTS" ;;
+  stop)
+    jq --arg id "$2" 'map(select(.sessionId[0:8] != $id))' "$STUB_AGENTS" >"$STUB_AGENTS.n"
+    mv "$STUB_AGENTS.n" "$STUB_AGENTS" ;;
+  --bg)
+    shift; name=""; id=""
+    while [ $# -gt 0 ]; do case $1 in -n) name=$2; shift 2 ;; --resume) id=$2; shift 2 ;; --model | --effort) shift 2 ;; *) shift ;; esac; done
+    p=$CLAUDE_CONFIG_DIR/projects/${PWD//[^a-zA-Z0-9]/-}
+    mkdir -p "$p"
+    if [ -z "$id" ]; then
+      id=$(printf '%08x-0000-4000-8000-%012x' "$(wc -l <"$STUB_LOG")" "$RANDOM")
+      echo "{\"name\":\"$name\"}" >"$p/$id.jsonl"
+    else
+      [ -f "$p/$id.jsonl" ] || { echo "No conversation found with session ID: $id" >&2; exit 1; }
+      name=$(jq -r .name "$p/$id.jsonl" | head -1)
+    fi
+    jq --arg n "$name" --arg id "$id" --arg c "$PWD" '. + [{name: $n, sessionId: $id, status: "idle", cwd: $c, kind: "bg"}]' \
+      "$STUB_AGENTS" >"$STUB_AGENTS.n"
+    mv "$STUB_AGENTS.n" "$STUB_AGENTS"
+    echo "${id:0:8}" ;;
+  *) echo "stub: unexpected $*" >&2; exit 9 ;;
+esac
+EOF
+chmod +x "$T/bin/claude"
+export PATH=$T/bin:$PATH
+
+R=$TEAM_CODE/logger/demo
+mkdir -p "$R" && git -C "$R" init -q
+A=$TEAM_ACCOUNTS/myoslabs.com
+LEAD=$R/.ai/teams/lead
+starts() { grep -c -- "--bg" "$STUB_LOG" || true; }
+
+# 1. An empty .ai/teams bootstraps a lead, on the org's login with room (cdev2: cdev1 is at 90%).
+"$TEAM" -C "$R" up >"$T/out" 2>&1 || no "bootstrap exits 0: $(cat "$T/out")"
+check "bootstrap writes lead/seat.toml" '[ -f "$LEAD/seat.toml" ] && grep -q "^account = \"auto\"" "$LEAD/seat.toml"'
+check "seat.toml holds only account, model, effort, instances" '[ "$(cut -d" " -f1 "$LEAD/seat.toml" | sort | tr "\n" " ")" = "account effort instances model " ]'
+check "the lead starts as demo-lead in its folder on cdev2" 'grep -q "^$A/cdev2|$LEAD|--bg -n demo-lead --model claude-opus-5-5 --effort xhigh" "$STUB_LOG"'
+
+# 2. Up again: a running seat is left alone.
+"$TEAM" -C "$R" up >"$T/out" 2>&1
+check "up skips a running seat" '[ "$(starts)" = 1 ] && grep -q "demo-lead.*running" "$T/out"'
+check "status shows it running" '"$TEAM" -C "$R" status | grep -q "demo-lead.*cdev2@myoslabs.com.*running"'
+check "nothing written into .ai/teams but seat.toml" '[ "$(find "$R/.ai/teams" -type f | wc -l)" = 1 ]'
+
+# 3. Down stops it; up resumes the same session by id, with no other flags (flags start a copy).
+id=$(jq -r '.[0].sessionId' "$STUB_AGENTS")
+"$TEAM" -C "$R" down >/dev/null
+check "down stops it by short id" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && [ "$(jq length "$STUB_AGENTS")" = 0 ]'
+check "status shows it stopped" '"$TEAM" -C "$R" status | grep -q "demo-lead.*stopped"'
+"$TEAM" -C "$R" up >/dev/null
+check "up resumes it from its newest transcript" 'grep -qE "^$A/cdev2\|$LEAD\|--bg --resume $id [^-]" "$STUB_LOG"'
+
+# 4. Names <repo>-<team>-<member>; instance 1 in the member folder, the rest in numbered subfolders.
+C=$R/.ai/teams/engineering/core
+mkdir -p "$C" && printf 'account = "auto"\nmodel = "claude-sonnet-5-5"\neffort = "high"\ninstances = 2\n' >"$C/seat.toml"
+"$TEAM" -C "$R" up engineering/core >/dev/null
+check "a member seat starts by its name" 'grep -q "|$C|--bg -n demo-engineering-core --model claude-sonnet-5-5 --effort high" "$STUB_LOG"'
+check "instance 2 starts in core/2" 'grep -q "|$C/2|--bg -n demo-engineering-core-2 " "$STUB_LOG"'
+
+# 5. Scale down stops the extra instance and writes instances.
+"$TEAM" -C "$R" scale engineering/core 1 >/dev/null
+check "scale 1 stops core-2" '! jq -e "any(.name == \"demo-engineering-core-2\")" "$STUB_AGENTS" >/dev/null && jq -e "any(.name == \"demo-engineering-core\")" "$STUB_AGENTS" >/dev/null'
+check "scale writes instances = 1" 'grep -q "^instances = 1$" "$C/seat.toml"'
+
+# 6. Move: stop, resume the same session under the other login, and seat.toml names it.
+id=$(jq -r '.[] | select(.name == "demo-lead") | .sessionId' "$STUB_AGENTS")
+"$TEAM" -C "$R" move lead cdev1@myoslabs.com >"$T/out" 2>&1 || no "move exits 0: $(cat "$T/out")"
+check "move stops it and resumes it under cdev1" 'grep -q "|stop ${id:0:8}$" "$STUB_LOG" && grep -qE "^$A/cdev1\|$LEAD\|--bg --resume $id " "$STUB_LOG"'
+check "move writes the account" 'grep -q "^account = \"cdev1@myoslabs.com\"$" "$LEAD/seat.toml"'
+
+# 7. A login of another org is refused (work repos only work logins).
+if "$TEAM" -C "$R" move lead cdev9@aetherdefensesystems.com >/dev/null 2>&1; then no "another org's login is refused"; else ok "another org's login is refused"; fi
+
+# 8. Auto with no login under the room line refuses to start a new seat.
+printf 'cdev1@myoslabs\t90\tx\ncdev2@myoslabs\t96\tx\n' >"$TEAM_USAGE"
+mkdir -p "$R/.ai/teams/release/engineer" && printf 'account = "auto"\nmodel = "m"\neffort = "e"\ninstances = 1\n' >"$R/.ai/teams/release/engineer/seat.toml"
+n=$(starts)
+if "$TEAM" -C "$R" up release/engineer >"$T/out" 2>&1; then no "auto with no room refuses"; else
+  check "auto with no room refuses" '[ "$(starts)" = "$n" ] && grep -q "no myoslabs.com login with room" "$T/out"'; fi
+
+exit $fail

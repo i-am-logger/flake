@@ -127,6 +127,8 @@
         # The account balancer as ads-dev1 installs it: ads-dev1's pkgs carry
         # the herdr overlay, so this is the same derivation.
         account-balance = self.nixosConfigurations.ads-dev1.pkgs.callPackage ./pkgs/account-balance { };
+        # team: a repo's .ai/teams seats as background Claude sessions (decisions/0296, 12-03).
+        team = pkgs.callPackage ./pkgs/team { };
       }
       // (
         # The container roles, as images. They are not nixosConfigurations (see
@@ -153,6 +155,8 @@
         # by <session>/<pane>, --session on every call, held sessions, pools,
         # stale usage and the lock (pkgs/account-balance/test/check.sh).
         account-balance = pkgs.callPackage ./pkgs/account-balance/check.nix { };
+        # team against a stub claude: bootstrap, up/down/resume, names, scale, move, org logins.
+        team = pkgs.callPackage ./pkgs/team/check.nix { };
 
         # account-balance keeps moves.log and the rest in
         # ~/.local/state/account-balance, and /home is tmpfs: one of logger's
