@@ -804,6 +804,7 @@ proto_hook() {
   ) 9>>"$TEAMS/events.lock"
 }
 
+ARGS=$*
 REPO_ARG=.
 if [ "${1:-}" = -C ]; then
   REPO_ARG=${2:?$(usage)}
@@ -827,6 +828,14 @@ while [ "${1:-}" = --force ] || [ "${1:-}" = --no-attach ] || [ "${1:-}" = --fre
   case $1 in --force) FORCE=1 ;; --fresh) FRESH=1 ;; *) ATTACH=0 ;; esac
   shift
 done
+# A seat starts only inside its repo's devenv, which brings the tools its hooks run (cue among them).
+case $cmd in
+  up | restart | move)
+    if [ -f "$REPO/devenv.nix" ] && [ "$(realpath -m "${DEVENV_ROOT:-/nonexistent}")" != "$REPO" ]; then
+      die "$cmd starts seats only inside $RNAME's devenv: run devenv shell -- team $ARGS"
+    fi
+    ;;
+esac
 case $cmd in
   up)
     bootstrap

@@ -489,4 +489,17 @@ check "TEAM_ORGS is read before the orgs file" 'grep -q "org .logger. is not in 
 TEAM_ORGS_FILE=$T/none "$TEAM" -C "$R" status >"$T/out" 2>&1 || true
 check "with neither, team stops naming both" 'grep -q "set TEAM_ORGS or write $T/none" "$T/out"'
 
+# 20. With a devenv.nix, a seat starts or restarts only inside the repo's devenv; status, attach and stop run anywhere.
+printf 'login1@example\t10\tx\nlogin2@example\t10\tx\n' >"$TEAM_USAGE"
+touch "$R/devenv.nix"
+if DEVENV_ROOT='' "$TEAM" -C "$R" up --no-attach >"$T/out" 2>&1; then no "up outside the devenv is refused"; else
+  check "up outside the devenv is refused, naming devenv shell" 'grep -qF "devenv shell -- team" "$T/out"'; fi
+if DEVENV_ROOT=$T "$TEAM" -C "$R" restart lead >"$T/out" 2>&1; then no "restart outside the devenv is refused"; else
+  check "restart outside the devenv is refused, naming devenv shell" 'grep -qE "devenv shell -- team .*restart lead" "$T/out"'; fi
+if DEVENV_ROOT=$R "$TEAM" -C "$R" up --no-attach >"$T/out" 2>&1; then ok "up inside the devenv works"; else no "up inside the devenv works: $(cat "$T/out")"; fi
+if DEVENV_ROOT='' "$TEAM" -C "$R" status >"$T/out" 2>&1; then ok "status works outside the devenv"; else no "status outside: $(cat "$T/out")"; fi
+if DEVENV_ROOT='' "$TEAM" -C "$R" attach lead >"$T/out" 2>&1; then ok "attach works outside the devenv"; else no "attach outside: $(cat "$T/out")"; fi
+if DEVENV_ROOT='' "$TEAM" -C "$R" stop >"$T/out" 2>&1; then ok "stop works outside the devenv"; else no "stop outside: $(cat "$T/out")"; fi
+rm "$R/devenv.nix"
+
 exit $fail
