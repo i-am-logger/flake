@@ -25,6 +25,12 @@
         devenv.inputs.git-hooks.follows = "mynixos/git-hooks";
       };
     };
+    # team: a repo's .ai/teams seats as background Claude sessions, from its own repo. Pinned by commit
+    # on its main line; the package is its default.
+    team = {
+      url = "git+file:///home/logger/Code/logger/team?rev=1083428d215a1757b7cc70065c8867a2407323b6"; # the local checkout
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # One nixpkgs for everything here: mynixos's. A follows adds no lock node,
     # so the lock keeps a single nixpkgs (baud's own pins aside).
     nixpkgs.follows = "mynixos/nixpkgs";
@@ -44,6 +50,7 @@
     , mynixos
     , nixpkgs
     , yoga-kernel
+    , team
     , ...
     }:
     let
@@ -103,7 +110,7 @@
         yoga = import ./systems/yoga {
           inherit mynixos yoga-kernel;
         };
-        ads-dev1 = import ./systems/ads-dev1 { inherit mynixos; };
+        ads-dev1 = import ./systems/ads-dev1 { inherit mynixos team; };
         skyspy-dev = import ./systems/skyspy-dev { inherit mynixos; };
 
         # TODO: move to mynixos Installer ISO
@@ -127,8 +134,6 @@
         # The account balancer as ads-dev1 installs it: ads-dev1's pkgs carry
         # the herdr overlay, so this is the same derivation.
         account-balance = self.nixosConfigurations.ads-dev1.pkgs.callPackage ./pkgs/account-balance { };
-        # team: a repo's .ai/teams seats as background Claude sessions (decisions/0296, 12-03).
-        team = pkgs.callPackage ./pkgs/team { };
         # prompt-terms: a UserPromptSubmit hook, a prompt's uncommon words looked up in docs, decisions, memory.
         prompt-terms = pkgs.callPackage ./pkgs/prompt-terms { };
       }
@@ -157,8 +162,6 @@
         # by <session>/<pane>, --session on every call, held sessions, pools,
         # stale usage and the lock (pkgs/account-balance/test/check.sh).
         account-balance = pkgs.callPackage ./pkgs/account-balance/check.nix { };
-        # team against a stub claude: bootstrap, up/down/resume, names, scale, move, org logins.
-        team = pkgs.callPackage ./pkgs/team/check.nix { };
         # prompt-terms on a fake tree: terms, trust order, 15 lines, counts only, no secrets, 2 s.
         prompt-terms = pkgs.callPackage ./pkgs/prompt-terms/check.nix { };
 

@@ -607,6 +607,7 @@
           "mynixos",
           "nixpkgs"
         ],
+        "team": "team",
         "vogix": "vogix",
         "yoga-kernel": "yoga-kernel"
       }
@@ -675,6 +676,27 @@
         "repo": "sops-nix",
         "rev": "11e5885d241743ff0193465d533b20e754bc3ce0",
         "type": "github"
+      }
+    },
+    "team": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796350726,
+        "narHash": "sha256-+jZb6eqZMO7cGMIx2IiKprhD7tUNo2sCQrxaMbCNbr0=",
+        "ref": "HEAD",
+        "rev": "1083428d215a1757b7cc70065c8867a2407323b6",
+        "revCount": 1,
+        "type": "git",
+        "url": "file:///home/logger/Code/logger/team"
+      },
+      "original": {
+        "rev": "1083428d215a1757b7cc70065c8867a2407323b6",
+        "type": "git",
+        "url": "file:///home/logger/Code/logger/team"
       }
     },
     "tinted-schemes": {
