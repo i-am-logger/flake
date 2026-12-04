@@ -681,16 +681,16 @@
     "team": {
       "flake": false,
       "locked": {
-        "lastModified": 1796369965,
-        "narHash": "sha256-0A98T6wUQcDKZtEDhYB7pnyaVOVWnnuPOl5irPPIpEU=",
+        "lastModified": 1796376198,
+        "narHash": "sha256-plnM5NyhPZSiP2i6osew6LEq1EZ4q1LdT33reta0pHM=",
         "ref": "HEAD",
-        "rev": "25d36a8809a9e423ca65b61941eaccb691d82ca4",
-        "revCount": 13,
+        "rev": "e19420a94532a24e89e534ee25f9589167b247c8",
+        "revCount": 39,
         "type": "git",
         "url": "file:///home/logger/Code/logger/team"
       },
       "original": {
-        "rev": "25d36a8809a9e423ca65b61941eaccb691d82ca4",
+        "rev": "e19420a94532a24e89e534ee25f9589167b247c8",
         "type": "git",
         "url": "file:///home/logger/Code/logger/team"
       }
