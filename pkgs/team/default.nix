@@ -1,10 +1,11 @@
-{ lib, writeShellApplication, jq, git, coreutils, findutils, gnused, gawk, cue }:
+{ lib, writeShellApplication, jq, git, coreutils, findutils, gnused, gawk, cue, util-linux }:
 
-# team: a repo's seats as named background Claude sessions (decisions/0296 Changes 12-03).
-# claude itself comes from the caller's PATH. writeShellApplication runs shellcheck at build.
+# team: a repo's .ai/teams seats as named background Claude sessions.
+# claude comes from the caller's PATH; util-linux brings flock, cue the protocol check.
+# writeShellApplication runs shellcheck at build.
 writeShellApplication {
   name = "team";
-  runtimeInputs = [ jq git coreutils findutils gnused gawk cue ];
+  runtimeInputs = [ jq git coreutils findutils gnused gawk cue util-linux ];
   text = builtins.readFile ./team.sh;
   meta = {
     description = "Bring a repo's .ai/teams seats up and down as background Claude sessions";

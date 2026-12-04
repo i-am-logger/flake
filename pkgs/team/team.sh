@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
-# team: a repo's seats as named background Claude sessions (owner, decisions/0296 Changes 12-03).
+# team: a repo's seats as named background Claude sessions.
 # A seat is <repo>/.ai/teams/<team>/<member>/seat.toml (the lead: .ai/teams/lead/seat.toml) holding only
 # account ("auto" or account@domain), model, effort and instances. Session ids are never stored: a seat's
 # session is found by name in `claude agents --json` while it runs, else as the newest transcript of its
 # folder under one of the org's logins. Instance 1 runs in the member folder; instance N in <member>/N.
 # Names: <repo>-<team>-<member>[-N]; the lead <repo>-lead. A repo's org is its folder under ~/Code
-# (TEAM_ORGS maps it to a login domain); "auto" takes that domain's login with the least use under
+# (TEAM_ORGS, else the orgs file, maps it to a login domain); "auto" takes that domain's login with the least use under
 # TEAM_ROOM percent of its week, so a work repo gets only work logins.
 set -euo pipefail
 shopt -s inherit_errexit
+# Development mode: a repo may link this file into its .cops/bin and put that folder on PATH from its devenv,
+# which also brings cue.
 
 CODE=${TEAM_CODE:-$HOME/Code}
 ACCOUNTS=${TEAM_ACCOUNTS:-$HOME/.claude/accounts}
-USAGE=${TEAM_USAGE:-$CODE/logger/ledger/accounts.tsv}
-ORGS=${TEAM_ORGS:-logger=myoslabs.com aether-defense-systems=aetherdefensesystems.com}
+CONFIG=${TEAM_CONFIG:-$HOME/.config/team/config} # private: usage=<file> and template=<file> lines
+conf() { sed -n "/^$1=/{s///p;q;}" "$CONFIG" 2>/dev/null || true; }
+USAGE=${TEAM_USAGE:-$(conf usage)}
+ORGS=${TEAM_ORGS:-}
+ORGS_FILE=${TEAM_ORGS_FILE:-$HOME/.config/team/orgs} # private: one org=domain a line, read when TEAM_ORGS is unset
 ROOM=${TEAM_ROOM:-80}
-TEMPLATE=${TEAM_LEAD_TEMPLATE:-$CODE/.ai/team/head/templates/lead/CLAUDE.md} # head writes it
-MAX_AGE=${TEAM_USAGE_MAX_AGE:-21600} # seconds: auto reads no accounts file older than this (head's item 3)
+TEMPLATE=${TEAM_TEMPLATE:-$(conf template)} # the lead's CLAUDE.md for a bootstrap
+MAX_AGE=${TEAM_USAGE_MAX_AGE:-21600} # seconds: auto reads no accounts file older than this
 SHARED=${TEAM_SHARED:-$HOME/.claude} # what every login links to (sessions, settings.json, CLAUDE.md, projects)
 ATTACH=1
 RELINKED=" "
@@ -24,6 +29,7 @@ HANDOFF_PROMPT="team down: write your handoff.md now (where you are, the next st
 HANDOFF_FRESH=${TEAM_HANDOFF_FRESH:-600} # seconds: a handoff.md this recent counts for this stop
 HANDOFF_WAIT=${TEAM_HANDOFF_WAIT:-300}   # seconds to wait for the hand-off asked through TEAM_SEND
 FORCE=0
+FRESH=0
 LEFT=0
 START_PROMPT="team up: you are this seat. Read your CLAUDE.md, then your handoff.md if there is one."
 
@@ -38,6 +44,8 @@ usage: team [-C <repo>] up [--no-attach] [<team>[/<member>]|lead]
        team [-C <repo>] status [<team>[/<member>]|lead]
        team [-C <repo>] attach <team>/<member>|lead [<instance>]
        team [-C <repo>] down [--force] [<team>[/<member>]|lead]
+       team [-C <repo>] stop [<team>[/<member>]|lead]   (every seat as it is, busy too, no hand-over asked; conversations kept)
+       team [-C <repo>] restart [--force|--fresh] [<team>[/<member>]|lead]
        team [-C <repo>] scale [--force] <team>/<member> <instances>
        team [-C <repo>] move [--force] <team>/<member>|lead <account@domain>
        team [-C <repo>] message-check [--commit <file> | --hook]   (the protocol: text on stdin, a commit message file, or the SendMessage hook)
@@ -55,13 +63,17 @@ set_key() { sed -i "s|^$2[[:space:]]*=.*|$2 = $3|" "$1"; }
 domain() {
   local org=${REPO#"$CODE"/} pair
   org=${org%%/*}
+  if [ -z "$ORGS" ]; then
+    [ -r "$ORGS_FILE" ] || die "no login domains: set TEAM_ORGS or write $ORGS_FILE (one org=domain a line)"
+    ORGS=$(sed 's/#.*//' "$ORGS_FILE")
+  fi
   for pair in $ORGS; do
     [ "${pair%%=*}" = "$org" ] && {
       echo "${pair#*=}"
       return
     }
   done
-  die "no login domain for $REPO (org '$org' is not in TEAM_ORGS)"
+  die "no login domain for $REPO (org '$org' is not in TEAM_ORGS or $ORGS_FILE)"
 }
 
 # A login's use this week, in percent (accounts.tsv keys it account@domain or account@<domain's first label>).
@@ -118,8 +130,8 @@ name_of() {
 
 dir_of() { if [ "$2" -gt 1 ]; then echo "$TEAMS/$1/$2"; else echo "$TEAMS/$1"; fi; }
 
-# Each login has its own daemon, and claude agents --json lists only that login's sessions (TEAM6: on
-# aether5d the default login listed none of 16 running seats). A seat is looked for under its seat.toml
+# Each login has its own daemon, and claude agents --json lists only that login's sessions (the default
+# login can list none of the running seats). A seat is looked for under its seat.toml
 # login, or under each of the org's logins for "auto". AG caches one list per login for the run.
 declare -A AG=()
 agents() { [ -n "${AG[$1]:-}" ] || AG[$1]=$(CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$1 claude agents --json); }
@@ -136,14 +148,45 @@ logins_of() { # seat
   want=$(get "$TEAMS/$1/seat.toml" account)
   if [ "${want:-auto}" = auto ]; then org_logins; else login "$want"; fi
 }
-# A session counts by its name or by its folder: a resumed session can lose its name (TEAM6).
+# The length of a session's transcript in lines (0 when none). Every login's projects/ is one folder, so
+# the first match is the file.
+lines_of() { # dir session-id
+  local p=${1//[^a-zA-Z0-9]/-} f
+  for f in "$ACCOUNTS/$DOMAIN"/*/projects/"$p/$2.jsonl"; do
+    if [ -f "$f" ]; then
+      wc -l <"$f"
+      return
+    fi
+  done
+  echo 0
+}
+longest() { # dir session-id...: the id with the longest transcript, or nothing
+  local d=$1 best="" bl=-1 id l
+  shift
+  for id in "$@"; do
+    l=$(lines_of "$d" "$id")
+    if [ "$l" -gt "$bl" ]; then
+      best=$id
+      bl=$l
+    fi
+  done
+  echo "$best"
+}
+
+# A session counts by its name or by its folder: a resumed session can lose its name.
 running() { # seat instance: "<login> <session id>" while it runs, else nothing
-  local n l id d
+  local n l id d named
   n=$(name_of "$1" "$2")
   d=$(dir_of "$1" "$2")
   for l in $(logins_of "$1"); do
     agents "$l"
-    id=$(jq -r --arg n "$n" --arg d "$d" '([.[] | select(.name == $n)] + [.[] | select(.cwd == $d)])[0].sessionId // empty' <<<"${AG[$l]}")
+    # Only a live session counts: claude agents also lists stopped ones (no pid, state "blocked"), and
+    # counting those leaves seats down while up says "running".
+    # Two live sessions under the seat's name (an old fork resumed beside it): the seat is the longer
+    # conversation, never whichever the daemon lists first.
+    mapfile -t named < <(jq -r --arg n "$n" '.[] | select(.pid != null and .name == $n) | .sessionId' <<<"${AG[$l]}")
+    id=$(longest "$d" "${named[@]}")
+    [ -n "$id" ] || id=$(jq -r --arg d "$d" '[.[] | select(.pid != null and .cwd == $d)][0].sessionId // empty' <<<"${AG[$l]}")
     if [ -n "$id" ]; then
       echo "$l $id"
       return
@@ -152,7 +195,7 @@ running() { # seat instance: "<login> <session id>" while it runs, else nothing
 }
 
 # The newest transcript of a folder: its session id. Every login's projects/ is one folder, so the path
-# names no login: a seat's login is its seat.toml account, or auto_login for "auto" (head's review item 2).
+# names no login: a seat's login is its seat.toml account, or auto_login for "auto".
 transcript() {
   local p=${1//[^a-zA-Z0-9]/-} f
   f=$(find "$ACCOUNTS/$DOMAIN"/*/projects/"$p" -maxdepth 1 -name '*.jsonl' -printf '%T@ %p\n' 2>/dev/null |
@@ -161,7 +204,7 @@ transcript() {
   basename "$f" .jsonl
 }
 
-# A login made ready for seats, every run, a no-op when it already is (TEAM6; the owner: "nothing manual").
+# A login made ready for seats, every run, a no-op when it already is, so nothing is left to do by hand.
 # projects/ must be the shared folder (the bind mount); sessions, settings.json and CLAUDE.md link to
 # ~/.claude's, a real entry moved first to ~/.claude/archive/accounts/<domain>/<account>/ (never replaced,
 # never deleted, as mynixos' accounts-file links() does); the repo and seat folders trusted in .claude.json.
@@ -211,26 +254,35 @@ setup_all() { # filter
   for s in $(seats "${1:-}"); do for ((i = 1; i <= $(instances "$s"); i++)); do place_settings "$s" "$i"; done; done
 }
 
-# A seat's .claude/settings.json, placed by up (the owner, 12-03: "head was support to setup the protocol
-# hook, in fact teams up was suppose to do that"): the member's .claude/settings.draft.json with its _why
+# A seat's .claude/settings.json, placed by up: the member's .claude/settings.draft.json with its _why
 # dropped and "attribution": false written as the object form (a true/false there makes some Claude
 # versions skip the whole file), plus the protocol hook on SendMessage when the repo has .ai/teams/protocol.
 # A file that differs is archived to ~/.claude/archive/teams/<repo>/<seat>/ first. It is Claude config, so
-# inside a Claude session team names the seat and refuses. PLACED lists the folders changed this run.
-PLACED=" "
-HOOK_BIN=${TEAM_HOOK_BIN:-/etc/profiles/per-user/${USER:-logger}/bin/team}
+# inside a Claude session team names the seat and refuses. A running seat that started before its file was
+# written is restarted idle, by this run or a later one (settings_newer).
+HOOK_BIN=${TEAM_HOOK_BIN:-$(realpath "$0")} # this file
 want_settings() { # seat: the settings JSON, or nothing when there is nothing to place
-  local draft=$TEAMS/$1/.claude/settings.draft.json proto=0
+  local draft=$TEAMS/$1/.claude/settings.draft.json proto=0 snips='[]' f
   [ -d "$TEAMS/protocol" ] && proto=1
   [ -f "$draft" ] || [ "$proto" = 1 ] || return 0
+  # Every snippet in protocol/hooks/*.settings.json is merged in
+  # once: an existing entry running one of the snippet's own commands is replaced, so placing again adds no copy.
+  for f in "$TEAMS"/protocol/hooks/*.settings.json; do
+    [ -f "$f" ] && snips=$(jq -c --slurpfile s "$f" '. + [$s[0].hooks // {}]' <<<"$snips")
+  done
   { if [ -f "$draft" ]; then cat "$draft"; else echo '{}'; fi; } |
-    jq --arg cmd "$HOOK_BIN message-check --hook" --argjson proto "$proto" '
+    jq --arg cmd "$HOOK_BIN message-check --hook" --argjson proto "$proto" --argjson snips "$snips" '
       del(._why)
       | if .attribution == false then .attribution = {commit: "", pr: ""} else . end
       | if $proto == 1 then
           .hooks.PreToolUse = ([(.hooks.PreToolUse // [])[] | select(.matcher != "SendMessage")]
             + [{matcher: "SendMessage", hooks: [{type: "command", command: $cmd, timeout: 30}]}])
-        else . end'
+        else . end
+      | reduce $snips[] as $ss (.;
+          ([$ss[][] | .hooks[]?.command] | unique) as $own
+          | reduce ($ss | to_entries[]) as $e (.;
+              .hooks[$e.key] = ([(.hooks[$e.key] // [])[]
+                | select(([(.hooks // [])[].command] - $own) == [(.hooks // [])[].command])] + $e.value)))'
 }
 place_settings() { # seat instance
   local d f want arch
@@ -248,19 +300,25 @@ place_settings() { # seat instance
     cp -p "$f" "$arch/settings.json.$(date -u +%Y%m%dT%H%M%SZ)"
   fi
   printf '%s\n' "$want" >"$f"
-  PLACED="$PLACED$d "
   echo "$(name_of "$1" "$2"): settings placed"
 }
 
 # Other sessions in a seat's folder are copies (a resume of a running session forks one): an idle copy is
-# stopped; a busy one gets the hand-off note and is stopped by a later run once idle (TEAM6).
+# stopped; a busy one gets the hand-off note and is stopped by a later run once idle.
+# A second live session under the seat's own name is not a copy to stop: it may hold the real conversation
+# while an old fork is the copy. Both are named; the lead chooses.
 stop_copies() { # seat instance keep-id
-  local n d l c
+  local n d l c cn
   n=$(name_of "$1" "$2")
   d=$(dir_of "$1" "$2")
   for l in $(logins_of "$1"); do
     agents "$l"
-    for c in $(jq -r --arg d "$d" --arg k "$3" '.[] | select(.cwd == $d and .sessionId != $k) | "\(.sessionId)/\(.status)"' <<<"${AG[$l]}"); do
+    while IFS=$'\t' read -r c cn; do
+      [ -n "$c" ] || continue
+      if [ "$cn" = "$n" ]; then
+        echo "$n: two live sessions under this name: kept ${3:0:8} ($(lines_of "$d" "$3") lines), left ${c:0:8} ($(lines_of "$d" "${c%/*}") lines); neither stopped, the lead chooses"
+        continue
+      fi
       if [ "${c#*/}" = idle ]; then
         CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${c:0:8}" >/dev/null
         echo "$n: stopped copy ${c:0:8}"
@@ -268,8 +326,45 @@ stop_copies() { # seat instance keep-id
         ask_note "$d"
         echo "$n: copy ${c:0:8} busy, asked in handoff.ask; a later run stops it once idle"
       fi
+    done < <(jq -r --arg d "$d" --arg k "$3" '.[] | select(.pid != null and .cwd == $d and .sessionId != $k) | "\(.sessionId)/\(.status // "busy")\t\(.name // "")"' <<<"${AG[$l]}")
+  done
+}
+
+# Stopped sessions still listed under a running seat's name leave the list (claude rm keeps the conversation), so one name
+# is one session however often the seat was restarted (else attach finds several sessions
+# under one name).
+prune_stopped() { # seat instance keep-id
+  local n l c
+  n=$(name_of "$1" "$2")
+  # every login of the org: a seat moved to another login leaves its stopped entry in the old one's list
+  for l in $(org_logins); do
+    agents "$l"
+    for c in $(jq -r --arg n "$n" --arg k "$3" '.[] | select(.pid == null and .name == $n and .sessionId != $k) | .sessionId' <<<"${AG[$l]}"); do
+      if CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude rm "${c:0:8}" >/dev/null 2>&1; then
+        echo "$n: removed stopped ${c:0:8} from the list (its conversation stays)"
+      fi
     done
   done
+}
+
+# Waits until a stopped session no longer runs (claude stop returns before it exits), up to TEAM_STOP_WAIT s.
+stopped_wait() { # login session-id
+  local t0=$SECONDS
+  while [ $((SECONDS - t0)) -lt "${TEAM_STOP_WAIT:-30}" ]; do
+    unset 'AG[$1]'
+    agents "$1"
+    jq -e --arg id "$2" 'any(.[]; .pid != null and .sessionId == $id)' <<<"${AG[$1]}" >/dev/null || return 0
+    sleep "${TEAM_POLL:-1}"
+  done
+  die "session ${2:0:8} still runs ${TEAM_STOP_WAIT:-30}s after claude stop: not resumed, so no copy is started"
+}
+
+settings_newer() { # dir login session-id: its .claude/settings.json was written after the session started
+  local f=$1/.claude/settings.json t s
+  [ -f "$f" ] || return 1
+  t=$(stat -c %.3Y "$f" | tr -d .)
+  s=$(jq -r --arg id "$3" '[.[] | select(.sessionId == $id)][0].startedAt // empty' <<<"${AG[$2]}")
+  [ -n "$s" ] && [ "$t" -gt "$s" ]
 }
 
 up_one() { # seat instance
@@ -279,12 +374,15 @@ up_one() { # seat instance
   id=$(running "$seat" "$i")
   if [ -n "$id" ]; then
     stop_copies "$seat" "$i" "${id#* }"
+    prune_stopped "$seat" "$i" "${id#* }"
     acct=${id% *}
     id=${id#* }
-    # Just set up (reachable only after a restart) or its settings just placed (read only at start).
-    if [[ $RELINKED == *" $acct "* ]] || [[ $PLACED == *" $d "* ]]; then
-      if [ "$(status_of "$n" "$acct")" = idle ]; then
+    # Just set up (reachable only after a restart), or started before its settings were last written (they
+    # are read only at start).
+    if [[ $RELINKED == *" $acct "* ]] || settings_newer "$d" "$acct" "$id"; then
+      if [ "$(status_of "$id" "$acct")" = idle ]; then
         CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude stop "${id:0:8}" >/dev/null
+        stopped_wait "$acct" "$id" # a resume while it still runs starts a copy
         (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$acct claude --bg --resume "$id" "/rename $n" >/dev/null)
         echo "$n restarted ${id:0:8} on $acct@$DOMAIN, set up just now"
       else
@@ -310,20 +408,63 @@ up_one() { # seat instance
   fi
 }
 
-status_of() { # name login
+status_of() { # session-id login: idle or busy while it runs (only a live session has a status)
   agents "$2"
-  jq -r --arg n "$1" '[.[] | select(.name == $n)][0].status // empty' <<<"${AG[$2]}"
+  jq -r --arg id "$1" '[.[] | select(.pid != null and .sessionId == $id)][0].status // empty' <<<"${AG[$2]}"
 }
 
-# A skipped seat's note in its folder: what it is asked to do before it can be stopped (head, item 5).
+# A skipped seat's note in its folder: what it is asked to do before it can be stopped.
 ask_note() { echo "$HANDOFF_PROMPT" >"$1/handoff.ask"; }
 
 handoff_since() { [ -f "$1/handoff.md" ] && [ "$(stat -c %Y "$1/handoff.md")" -ge "$2" ]; }
 
-# Stops a seat instance only after its hand-off (head's review item 5). A seat that is not idle is never
+# Stops a seat instance only after its hand-off. A seat that is not idle is never
 # stopped. An idle one needs a handoff.md from the last HANDOFF_FRESH seconds; else it is asked for one
 # through TEAM_SEND ("$TEAM_SEND <name> <text>": no claude verb lets a script message a session) and waited
 # for up to HANDOFF_WAIT seconds. --force stops it as it is. Returns 1 when the seat is left running.
+# True once a session no longer runs, within TEAM_STOP_WAIT s (claude stop and kill return before it exits).
+gone() { # login session-id
+  local t0=$SECONDS
+  while :; do
+    unset 'AG[$1]'
+    agents "$1"
+    jq -e --arg id "$2" 'any(.[]; .pid != null and .sessionId == $id)' <<<"${AG[$1]}" >/dev/null || return 0
+    [ $((SECONDS - t0)) -lt "${TEAM_STOP_WAIT:-30}" ] || return 1
+    sleep "${TEAM_POLL:-1}"
+  done
+}
+
+# Stops a seat instance as it is, busy or idle, with no hand-over asked, and idempotent. Every live session of the seat
+# goes, by its name or in its folder (a copy too); one still running TEAM_STOP_WAIT s after claude stop is killed.
+# Returns 1 only when a session still runs after the kill. Run again, it finds nothing running and changes nothing.
+# Conversations stay: up resumes each seat.
+stop_one() { # seat instance
+  local n d l c found="" left=0
+  n=$(name_of "$1" "$2")
+  d=$(dir_of "$1" "$2")
+  for l in $(logins_of "$1"); do
+    agents "$l"
+    for c in $(jq -r --arg n "$n" --arg d "$d" '.[] | select(.pid != null and (.name == $n or .cwd == $d)) | .sessionId' <<<"${AG[$l]}"); do
+      found=1
+      CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${c:0:8}" >/dev/null 2>&1 || true
+      if gone "$l" "$c"; then
+        echo "$n stopped ${c:0:8}"
+        continue
+      fi
+      CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude kill "${c:0:8}" >/dev/null 2>&1 || true
+      if gone "$l" "$c"; then
+        echo "$n killed ${c:0:8} (it did not stop in ${TEAM_STOP_WAIT:-30}s)"
+      else
+        echo "$n: ${c:0:8} still runs after stop and kill"
+        left=1
+      fi
+    done
+  done
+  [ -n "$found" ] || echo "$n not running"
+  rm -f "$d/handoff.ask"
+  return "$left"
+}
+
 down_one() { # seat instance
   local n d id t0 l
   n=$(name_of "$1" "$2")
@@ -333,7 +474,7 @@ down_one() { # seat instance
   l=${id% *}
   id=${id#* }
   if [ "$FORCE" = 0 ]; then
-    if [ "$(status_of "$n" "$l")" != idle ]; then
+    if [ "$(status_of "$id" "$l")" != idle ]; then
       ask_note "$d"
       echo "$n busy: not stopped, asked in handoff.ask (it stops idle, after its hand-off; --force stops it now)"
       return 1
@@ -349,7 +490,7 @@ down_one() { # seat instance
         echo "$n: TEAM_SEND failed: not stopped"
         return 1
       }
-      until handoff_since "$d" "$t0" && [ "$(unset 'AG[$l]' && status_of "$n" "$l")" = idle ]; do
+      until handoff_since "$d" "$t0" && [ "$(unset 'AG[$l]' && status_of "$id" "$l")" = idle ]; do
         if [ $(($(date +%s) - t0)) -ge "$HANDOFF_WAIT" ]; then
           echo "$n wrote no hand-off in ${HANDOFF_WAIT}s: not stopped"
           return 1
@@ -367,14 +508,71 @@ down_one() { # seat instance
 
 instances() { local k; k=$(get "$TEAMS/$1/seat.toml" instances); echo "${k:-1}"; }
 
+# Restarts a seat instance in place: stopped, then resumed by id under its name, so its context is kept;
+# every lead may run it.
+# An idle seat restarts; a busy one only with --force (a stuck turn); one waiting on a permission prompt never,
+# because that prompt is its owner's to answer (team attach). A seat that isn't running is brought up.
+restart_one() { # seat instance; returns 1 when the seat is left as it was
+  local n d id l st
+  n=$(name_of "$1" "$2")
+  d=$(dir_of "$1" "$2")
+  id=$(running "$1" "$2")
+  if [ -z "$id" ]; then
+    up_one "$1" "$2"
+    return
+  fi
+  l=${id% *}
+  id=${id#* }
+  st=$(status_of "$id" "$l")
+  if [ "$st" = waiting ]; then
+    echo "$n waits on a prompt only its owner answers (team attach $1): not restarted"
+    return 1
+  fi
+  # --fresh: a NEW session from the seat's brief and handoff.md, for a seat whose conversation has grown huge.
+  # Only idle and only after a fresh hand-over, since nothing else carries over.
+  if [ "$FRESH" = 1 ]; then
+    if [ "$st" != idle ]; then
+      echo "$n busy: not restarted fresh (it must be idle, after its hand-over)"
+      return 1
+    fi
+    if ! handoff_since "$d" $(($(date +%s) - HANDOFF_FRESH)); then
+      ask_note "$d"
+      echo "$n has no handoff.md from the last $((HANDOFF_FRESH / 60)) min: not restarted fresh (asked in handoff.ask)"
+      return 1
+    fi
+    CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${id:0:8}" >/dev/null || die "claude stop ${id:0:8} ($n) failed"
+    stopped_wait "$l" "$id"
+    # off the list, so the name names only the new session (attach by name); the transcript stays
+    CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude rm "${id:0:8}" >/dev/null 2>&1 || true
+    (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude --bg -n "$n" \
+      --model "$(get "$TEAMS/$1/seat.toml" model)" --effort "$(get "$TEAMS/$1/seat.toml" effort)" \
+      "$START_PROMPT" >/dev/null)
+    unset 'AG[$l]'
+    rm -f "$d/handoff.ask"
+    echo "$n restarted fresh on $l@$DOMAIN (was ${id:0:8}; its transcript stays)"
+    return
+  fi
+  if [ "$st" != idle ] && [ "$FORCE" = 0 ]; then
+    echo "$n busy: not restarted (--force restarts it as it is)"
+    return 1
+  fi
+  CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${id:0:8}" >/dev/null || die "claude stop ${id:0:8} ($n) failed"
+  stopped_wait "$l" "$id" # a resume while it still runs starts a copy
+  (cd "$d" && CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude --bg --resume "$id" "/rename $n" >/dev/null)
+  unset 'AG[$l]'
+  echo "$n restarted ${id:0:8} on $l@$DOMAIN"
+}
+
 each() { # verb filter
   local s i
-  agents_all # once per login, in this shell: running runs in $(...) and would ask again per seat (head's item 4)
+  agents_all # once per login, in this shell: running runs in $(...) and would ask again per seat
   for s in $(seats "${2:-}"); do
     for ((i = 1; i <= $(instances "$s"); i++)); do
       case $1 in
         up) up_one "$s" "$i" ;;
         down) down_one "$s" "$i" || LEFT=1 ;;
+        stop) stop_one "$s" "$i" || LEFT=1 ;;
+        restart) restart_one "$s" "$i" || LEFT=1 ;;
         status) status_one "$s" "$i" ;;
       esac
     done
@@ -433,17 +631,25 @@ move() { # seat account@domain
   each up "$s"
 }
 
-attach() { # seat [instance]: claude attach under the login the seat runs on
-  local n r
+attach() { # seat [instance] [wait seconds]: claude attach under the login the seat runs on
+  local n r t0=$SECONDS l
   [ -f "$TEAMS/$1/seat.toml" ] || die "no seat $1"
   n=$(name_of "$1" "$2")
-  r=$(running "$1" "$2")
+  # After up, a seat restarted a moment ago may not be listed yet (up can report it
+  # not running while it comes back): ask the daemons again for up to the wait.
+  while :; do
+    for l in $(logins_of "$1"); do unset 'AG[$l]'; done
+    r=$(running "$1" "$2")
+    [ -z "$r" ] && [ $((SECONDS - t0)) -lt "${3:-0}" ] || break
+    sleep 1
+  done
   [ -n "$r" ] || die "$n is not running"
-  CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/${r% *} exec claude attach "$n"
+  # By id: a stopped session keeps its name in the list, and two names make attach ask "Use the id".
+  r=${r#* }
+  CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$(running "$1" "$2" | cut -d' ' -f1) exec claude attach "${r:0:8}"
 }
 
-# The seat-to-seat protocol (the owner, 12-03, decisions/0296 Changes; the order PROTOCOL-HOOK, aether5d
-# .ai/teams/productivity/devops/order-protocol-hook.md). A message to another seat, or a commit message,
+# The seat-to-seat protocol. A message to another seat, or a commit message,
 # carries its events as JSON lines, the last paragraph before any trailer block (cops README "## Commits");
 # each passes `cue vet` against <repo>/.ai/teams/protocol/<subject>.cue, the subject being the topic's first
 # part. A message also ends with From: and To: trailers; a commit may publish no event. Every refusal says why
@@ -503,13 +709,39 @@ proto_check() { # kind (message or commit) who; the text on stdin
       proto_refuse "$who" "$first" "an event line outside the last paragraph before the trailers (line $((i + 1)))"
     fi
   done
+  # A commit cites its issue as an event line (the repo's rule: every commit cites an issue).
+  # The protocol is that rule's one implementation; the commit-msg hook calls this checker.
+  local cites="a commit cites its issue as an event line (topic issue/<N>) in the last paragraph before the trailers"
   if [[ ${L[s]} != '{'* ]]; then
-    [ "$kind" = commit ] && return 0
+    [ "$kind" = commit ] && proto_refuse "$who" "$first" "$cites"
     proto_refuse "$who" "$first" "no event line in the last paragraph before the trailers"
+  fi
+  if [ "$kind" = commit ] && ! printf '%s\n' "${L[@]:s:end-s+1}" | grep -qE '"topic": *"issue/'; then
+    proto_refuse "$who" "$first" "$cites"
   fi
   if [ "$kind" = message ]; then
     if ! grep -q '^From: ' <<<"$trailers" || ! grep -q '^To: ' <<<"$trailers"; then
       proto_refuse "$who" "$first" "a message ends with From: and To: trailers"
+    fi
+    # A send-time stamp in the subject line, "(HH:MMZ)" or "(HH:MM:SSZ)", comes from the clock: more than 2 minutes
+    # off the host clock is refused, so a guessed stamp never passes.
+    if [[ $first =~ \(([0-2][0-9]):([0-5][0-9])(:[0-5][0-9])?Z\)[[:space:]]*$ ]]; then
+      local said=$((10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]})) clock d
+      clock=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
+      d=$(((said - clock + 1440) % 1440))
+      ((d <= 720)) || d=$((1440 - d))
+      ((d <= 2)) || proto_refuse "$who" "$first" "the stamp is $d minutes off the host clock (now $(date -u +%H:%MZ)): a stamp comes from date -u, or is left out"
+    fi
+    # The sender is the seat whose folder the session runs in; a From naming another seat could pass as its
+    # approval.
+    if [ -n "${SENDER:-}" ] && ! grep -qx "From: seat=$SENDER" <<<"$trailers"; then
+      proto_refuse "$who" "$first" "From: names another seat: this session is $SENDER, so From: seat=$SENDER"
+    fi
+    # To names the session the message goes to (a uds: address is no seat name, so it isn't compared).
+    local named
+    named=$(sed -n 's/^To: seat=//p' <<<"$trailers" | head -1)
+    if [ -n "${RECIPIENT:-}" ] && [[ $RECIPIENT != uds:* ]] && [ "$named" != "$RECIPIENT" ]; then
+      proto_refuse "$who" "$first" "To: names $named, but the message goes to $RECIPIENT: To: seat=$RECIPIENT"
     fi
   fi
   for ((i = s; i <= end; i++)); do
@@ -518,22 +750,58 @@ proto_check() { # kind (message or commit) who; the text on stdin
       proto_refuse "$who" "$first" "not a JSON event (the last paragraph holds only event lines): $line"
     subj=${top%%/*}
     [ -f "$TEAMS/protocol/$subj.cue" ] || proto_refuse "$who" "$first" "unknown subject $subj in $top"
+    # Without cue the check cannot run: say so, never blame the message.
+    command -v cue >/dev/null ||
+      proto_refuse "$who" "$first" "the checker is missing: cue is not on this session's PATH; the message itself was not checked"
     err=$(cue vet -c -d '#Event' "$TEAMS/protocol/$subj.cue" json: - <<<"$line" 2>&1 >/dev/null) ||
       proto_refuse "$who" "$first" "$top $(jq -r '.event // "?"' <<<"$line"): $(head -1 <<<"$err")"
   done
+  # Accepted: what proto_hook records in events.jsonl.
+  if [ "$kind" = message ]; then
+    EV_FROM=$(sed -n 's/^From: seat=//p' <<<"$trailers" | head -1)
+    EV_TO=$(sed -n 's/^To: seat=//p' <<<"$trailers" | head -1)
+    EV_LINES=$(printf '%s\n' "${L[@]:s:end-s+1}")
+  fi
 }
-# The PreToolUse hook on SendMessage: a structured reply (an object) and a message to one's own parent
-# ("main") pass; a session outside a repo with a protocol is not checked.
+# The PreToolUse hook on SendMessage: a structured reply (an object), a message to one's own parent ("main") and
+# one to one's own subagent, addressed by its agent id, pass; a
+# session outside a repo with a protocol is not checked. An accepted message's events are appended to
+# .ai/teams/events.jsonl, one line each as {at, from, to, event}, under a lock so parallel seats never interleave lines.
 proto_hook() {
   local in cwd
   in=$(cat)
   [ "$(jq -r '.tool_name // empty' <<<"$in")" = SendMessage ] || exit 0
-  jq -e '(.tool_input.message | type) == "string" and .tool_input.to != "main"' <<<"$in" >/dev/null || exit 0
+  jq -e '(.tool_input.message | type) == "string" and .tool_input.to != "main"
+    and ((.tool_input.to // "") | test("^a[0-9a-f]{16}$") | not)' <<<"$in" >/dev/null || exit 0
   cwd=$(jq -r '.cwd // empty' <<<"$in")
+  # The seat is the folder the session started in: its shell may have cd'd since (a seat at the repo
+  # root could otherwise sign as another seat). The transcript's first recorded cwd is that
+  # folder; its head is enough, so a long transcript costs nothing.
+  local tp start
+  tp=$(jq -r '.transcript_path // empty' <<<"$in")
+  if [ -n "$tp" ] && [ -f "$tp" ]; then
+    # jq reads all of head's 200 lines and prints one value: nothing closes a pipe early (a `| head -1` here died of
+    # SIGPIPE on real transcripts, exit 141, and any exit but 2 lets the message through).
+    start=$(head -n 200 "$tp" | jq -rn '[inputs | select(type == "object" and (.cwd | type) == "string") | .cwd][0] // empty' 2>/dev/null) || start=""
+    [ -z "$start" ] || cwd=$start
+  fi
   REPO=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null) || exit 0
   TEAMS=$REPO/.ai/teams
   [ -d "$TEAMS/protocol" ] || exit 0
+  local rel=${cwd#"$TEAMS"/} inst=1
+  if [ "$rel" != "$cwd" ] && [ -f "$TEAMS/${rel%/[0-9]*}/seat.toml" ]; then # a seat folder: its name is the sender
+    [[ $rel =~ /([0-9]+)$ ]] && inst=${BASH_REMATCH[1]} && rel=${rel%/*}
+    RNAME=$(basename "$REPO")
+    SENDER=$(name_of "$rel" "$inst")
+  fi
+  RECIPIENT=$(jq -r '.tool_input.to // empty' <<<"$in")
   proto_check message "${cwd#"$TEAMS"/}" < <(jq -r '.tool_input.message' <<<"$in")
+  [ -n "${EV_LINES:-}" ] || return 0
+  (
+    flock 9
+    jq -c --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg f "$EV_FROM" --arg t "$EV_TO" \
+      '{at: $at, from: $f, to: $t, event: .}' <<<"$EV_LINES" >>"$TEAMS/events.jsonl"
+  ) 9>>"$TEAMS/events.lock"
 }
 
 REPO_ARG=.
@@ -555,8 +823,8 @@ fi
 DOMAIN=$(domain)
 cmd=${1:-}
 shift || usage
-while [ "${1:-}" = --force ] || [ "${1:-}" = --no-attach ]; do
-  if [ "$1" = --force ]; then FORCE=1; else ATTACH=0; fi
+while [ "${1:-}" = --force ] || [ "${1:-}" = --no-attach ] || [ "${1:-}" = --fresh ]; do
+  case $1 in --force) FORCE=1 ;; --fresh) FRESH=1 ;; *) ATTACH=0 ;; esac
   shift
 done
 case $cmd in
@@ -565,9 +833,11 @@ case $cmd in
     setup_all "${1:-}"
     each up "${1:-}"
     case ${1:-lead} in lead) ;; *) ATTACH=0 ;; esac
-    if [ "$ATTACH" = 1 ] && { [ -n "${TEAM_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }; then attach lead 1; fi
+    if [ "$ATTACH" = 1 ] && { [ -n "${TEAM_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }; then attach lead 1 "${TEAM_ATTACH_WAIT:-15}"; fi
     ;;
   down) each down "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
+  stop) each stop "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
+  restart) each restart "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
   status) each status "${1:-}" ;;
   attach) [ $# -ge 1 ] || usage && attach "$1" "${2:-1}" ;;
   scale) [ $# = 2 ] || usage && scale "$1" "$2" ;;
