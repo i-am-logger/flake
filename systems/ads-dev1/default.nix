@@ -374,6 +374,11 @@ mynixos.lib.mkSystem {
     ({ pkgs, ... }: {
       home-manager.users.logger.home.packages = [ (pkgs.callPackage ../../pkgs/prompt-terms { }) ];
     })
+    # poppler-utils in logger's profile: the Read tool reads a PDF as pages through pdftoppm, found on
+    # the session's PATH (pdftotext comes with it).
+    ({ pkgs, ... }: {
+      home-manager.users.logger.home.packages = [ pkgs.poppler-utils ];
+    })
     # vogix's Liquid look on the desktop (LQS1, the owner's call; vogix >= 9570842). classic is vogix's default.
     { home-manager.users.logger.programs.vogix.appearance.look = "liquid"; }
 

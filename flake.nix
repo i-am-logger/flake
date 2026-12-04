@@ -231,6 +231,10 @@
       # cargo-gc in the user's profile on ads-dev1 and yoga (CG2f).
       // lib.genAttrs' [ "ads-dev1" "yoga" ] (h: lib.nameValuePair "cargo-gc-${h}"
         (check.home-package { host = h; name = "cargo-gc"; packages = self.nixosConfigurations.${h}.config.home-manager.users.logger.home.packages; }))
+      # poppler-utils (pdftoppm, pdftotext) in the user's profile on ads-dev1: the Read tool reads a PDF as pages.
+      // {
+        poppler-utils-ads-dev1 = check.home-package { host = "ads-dev1"; name = "poppler-utils"; packages = self.nixosConfigurations.ads-dev1.config.home-manager.users.logger.home.packages; };
+      }
       # No boot ordering cycle through local-fs.target on any NixOS host
       # (decisions/0248; the ads-dev1 gen 49 regression, BR1b).
       // lib.genAttrs' [ "yoga" "ads-dev1" "skyspy-dev" ] (h: lib.nameValuePair "boot-order-${h}"
