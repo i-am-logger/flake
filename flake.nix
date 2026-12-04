@@ -28,7 +28,7 @@
     # team: a repo's .ai/teams seats as background Claude sessions, from its own repo. Pinned by commit
     # on its main line; not a flake: the package is its package.nix.
     team = {
-      url = "git+file:///home/logger/Code/logger/team?rev=e19420a94532a24e89e534ee25f9589167b247c8"; # the local checkout
+      url = "git+file:///home/logger/Code/logger/team?rev=ec93effbcfbffe5b76e4d4377b646dacda2febc8"; # the local checkout
       flake = false;
     };
     # One nixpkgs for everything here: mynixos's. A follows adds no lock node,
