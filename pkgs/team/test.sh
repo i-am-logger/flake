@@ -20,7 +20,7 @@ export HOME=$T/home TEAM_CODE=$T/home/Code TEAM_ACCOUNTS=$T/home/.claude/account
 export TEAM_USAGE=$T/usage.tsv STUB_LOG=$T/claude.log
 mkdir -p "$T/bin" "$TEAM_ACCOUNTS"/example.com/{login1,login2} "$TEAM_ACCOUNTS"/example.org/login9
 unset TEAM_ORGS TEAM_ORGS_FILE
-mkdir -p "$HOME/.config/team" && printf 'logger=example.com\nother-org=example.org\n' >"$HOME/.config/team/orgs"
+mkdir -p "$HOME/.config/team" && printf 'example-org=example.com\nother-org=example.org\n' >"$HOME/.config/team/orgs"
 # The real shape: every login's projects/ is one folder.
 mkdir -p "$HOME/.claude/projects"
 for l in example.com/login1 example.com/login2 example.org/login9; do ln -s "$HOME/.claude/projects" "$TEAM_ACCOUNTS/$l/projects"; done
@@ -76,8 +76,8 @@ EOF
 chmod +x "$T/bin/claude"
 export PATH=$T/bin:$PATH
 
-R=$TEAM_CODE/logger/demo
-TPL=$TEAM_CODE/.ai/team/head/templates/lead/CLAUDE.md
+R=$TEAM_CODE/example-org/demo
+TPL=$T/templates/lead/CLAUDE.md
 printf 'template=%s\n' "$TPL" >"$HOME/.config/team/config" # bootstrap reads the template from the config file
 mkdir -p "$(dirname "$TPL")" && echo "# lead template" >"$TPL"
 mkdir -p "$R" && git -C "$R" init -q
@@ -476,7 +476,7 @@ jq -n '{hooks: {PreToolUse: [{matcher: "Edit|Write", hooks: [{type: "command", c
 check "a second snippet is merged once, beside the protocol hook and seat-state" 'jq -e "([.hooks.PreToolUse[] | select(.matcher == \"Edit|Write\")] | length) == 1 and any(.hooks.PreToolUse[]; .matcher == \"SendMessage\") and (.hooks.Stop | length) == 1" "$S" >/dev/null'
 
 # 9. No lead template: bootstrap refuses and writes nothing.
-R2=$TEAM_CODE/logger/demo2
+R2=$TEAM_CODE/example-org/demo2
 mkdir -p "$R2" && git -C "$R2" init -q
 if TEAM_TEMPLATE=$T/none "$TEAM" -C "$R2" up >"$T/out" 2>&1; then no "no template: bootstrap refuses"; else
   check "no template: bootstrap refuses and writes nothing" '[ ! -e "$R2/.ai" ] && grep -q "no lead template" "$T/out"'; fi
@@ -485,7 +485,7 @@ if TEAM_TEMPLATE=$T/none "$TEAM" -C "$R2" up >"$T/out" 2>&1; then no "no templat
 "$TEAM" -C "$R" status >"$T/out" 2>&1 || true
 check "the orgs file maps the org to its domain" 'grep -q "@example.com" "$T/out"'
 TEAM_ORGS="other=x.example" "$TEAM" -C "$R" status >"$T/out" 2>&1 || true
-check "TEAM_ORGS is read before the orgs file" 'grep -q "org .logger. is not in TEAM_ORGS" "$T/out"'
+check "TEAM_ORGS is read before the orgs file" 'grep -q "org .example-org. is not in TEAM_ORGS" "$T/out"'
 TEAM_ORGS_FILE=$T/none "$TEAM" -C "$R" status >"$T/out" 2>&1 || true
 check "with neither, team stops naming both" 'grep -q "set TEAM_ORGS or write $T/none" "$T/out"'
 
