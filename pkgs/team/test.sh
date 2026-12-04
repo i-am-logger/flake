@@ -9,7 +9,8 @@ TEAM=$(realpath "${1:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/team.sh}")
 B=${TEAM_TEST_DIR:-${TMPDIR:?set TEAM_TEST_DIR or TMPDIR}/team-test}
 mkdir -p "$B"
 T=$(mktemp -d "$B/XXXXXX")
-trap 'rm -rf "$T"' EXIT
+# Each stub session is a real process (a sleep in the seat folder); none outlives the tests.
+trap '{ [ -f "$T/stub-pids" ] && xargs -r kill <"$T/stub-pids"; } 2>/dev/null || true; rm -rf "$T"' EXIT
 fail=0
 ok() { echo "ok   $1"; }
 no() { echo "FAIL $1"; fail=1; }
@@ -43,8 +44,13 @@ AG=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents.json
 [ -f "$AG" ] || { mkdir -p "$(dirname "$AG")" && echo '[]' >"$AG"; }
 case "$1" in
   agents) cat "$AG" ;;
-  stop | kill) # STUB_STOP_NOOP: a session slow to stop, still running when claude stop returns; kill always ends it
+  stop | kill) # STUB_STOP_NOOP: a session slow to stop, still running when claude stop returns; kill ends it.
+    # STUB_LEAVES_PROCESS: the list says stopped, but the session's process keeps running.
     [ "$1" = stop ] && [ -n "${STUB_STOP_NOOP:-}" ] && exit 0
+    if [ -z "${STUB_LEAVES_PROCESS:-}" ]; then
+      jq -r --arg id "$2" '.[] | select(.sessionId[0:8] == $id and .pid != null) | "\(.pid) \(.cwd)"' "$AG" |
+        while read -r p c; do [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$c" ] && kill "$p" 2>/dev/null; true; done
+    fi
     # as the real daemon does: a stopped session stays listed, with no pid and no status
     jq --arg id "$2" 'map(if .sessionId[0:8] == $id then del(.pid, .status) | .state = "blocked" else . end)' "$AG" >"$AG.n"
     mv "$AG.n" "$AG" ;;
@@ -60,7 +66,9 @@ case "$1" in
       [ -f "$p/$id.jsonl" ] || { echo "No conversation found with session ID: $id" >&2; exit 1; }
       name=$(jq -r .name "$p/$id.jsonl" | head -1)
     fi
-    jq --arg n "$name" --arg id "$id" --arg c "$PWD" --argjson t "$(date +%s%3N)" --argjson p "$$" \
+    sleep 100000 </dev/null >/dev/null 2>&1 & # the session's own process, in the seat folder, as the real one
+    echo $! >>"${STUB_LOG%/*}/stub-pids"
+    jq --arg n "$name" --arg id "$id" --arg c "$PWD" --argjson t "$(date +%s%3N)" --argjson p "$!" \
       'map(select(.sessionId != $id)) + [{name: $n, sessionId: $id, status: "idle", cwd: $c, kind: "bg", pid: $p, startedAt: $t}]' \
       "$AG" >"$AG.n"
     mv "$AG.n" "$AG"
@@ -162,8 +170,13 @@ check "up removes a stopped session listed under the running seat's name" '! LIS
 f=$(grep -l '"demo-lead"' "$TEAM_ACCOUNTS"/*/*/agents.json)
 jq 'map(if .name == "demo-lead" then .status = "busy" else . end)' "$f" >"$f.n" && mv "$f.n" "$f"
 lead_id=$(ALL | jq -r '[.[] | select(.name == "demo-lead")][0].sessionId')
+# alive <pid>...: true while any of these processes still runs (a zombie counts as ended)
+alive() { local p s; for p in "$@"; do [ -r "/proc/$p/stat" ] || continue; s=$(<"/proc/$p/stat"); s=${s##*) }; [ "${s%% *}" = Z ] || return 0; done; return 1; }
+pids=$(ALL | jq -r '.[] | select(.name | startswith("demo-")) | .pid')
+check "each running seat is a live process before down" '[ -n "$pids" ] && alive $pids'
 if "$TEAM" -C "$R" down >"$T/out" 2>&1; then rc=0; else rc=$?; fi
 check "down exits 0 and takes every seat down, a busy one too, with no hand-over asked" '[ "$rc" = 0 ] && [ "$(ALL | jq "[.[] | select(.name | startswith(\"demo-\"))] | length")" = 0 ] && grep -q "demo-lead stopped ${lead_id:0:8}" "$T/out" && [ ! -f "$LEAD/handoff.ask" ]'
+check "after down no process of the team runs" '! alive $pids'
 if "$TEAM" -C "$R" down >"$T/out" 2>&1; then rc=0; else rc=$?; fi
 check "down run again changes nothing and exits 0" '[ "$rc" = 0 ] && grep -q "demo-lead not running" "$T/out" && ! grep -q " stopped " "$T/out"'
 "$TEAM" -C "$R" up --no-attach >"$T/out" 2>&1
@@ -171,6 +184,11 @@ check "up after down resumes the seats' own conversations" 'grep -q "demo-lead r
 lead_id=$(ALL | jq -r '[.[] | select(.name == "demo-lead")][0].sessionId')
 if STUB_STOP_NOOP=1 TEAM_STOP_WAIT=1 "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then rc=0; else rc=$?; fi
 check "a session that does not stop is killed, and down still ends with it stopped" '[ "$rc" = 0 ] && grep -q "|kill ${lead_id:0:8}$" "$STUB_LOG" && ! ALL | jq -e "any(.name == \"demo-lead\")" >/dev/null'
+"$TEAM" -C "$R" up --no-attach >/dev/null 2>&1
+# The list can say stopped while the session's process still runs: down ends the process itself.
+lead_pid=$(ALL | jq -r '[.[] | select(.name == "demo-lead")][0].pid')
+if STUB_LEAVES_PROCESS=1 TEAM_STOP_WAIT=1 "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then rc=0; else rc=$?; fi
+check "a process left running after stop and kill is ended by down, and down exits 0" '[ "$rc" = 0 ] && ! alive $lead_pid && grep -q "demo-lead ended process $lead_pid" "$T/out"'
 "$TEAM" -C "$R" up --no-attach >/dev/null 2>&1
 
 # 5. Scale down stops the extra instance and writes instances.

@@ -415,42 +415,66 @@ ask_note() { echo "$HANDOFF_PROMPT" >"$1/handoff.ask"; }
 
 handoff_since() { [ -f "$1/handoff.md" ] && [ "$(stat -c %Y "$1/handoff.md")" -ge "$2" ]; }
 
-# True once a session no longer runs, within TEAM_STOP_WAIT s (claude stop and kill return before it exits).
-gone() { # login session-id
+# True while the session's own process runs: the pid the daemon listed, still in the session's folder (a reused pid
+# elsewhere is not it), and not a zombie.
+proc_alive() { # pid folder
+  local s
+  [ "$(readlink "/proc/$1/cwd" 2>/dev/null)" = "$2" ] || return 1
+  s=$(<"/proc/$1/stat") || return 1
+  s=${s##*) }
+  [ "${s%% *}" != Z ]
+}
+
+# True once a session no longer runs, within TEAM_STOP_WAIT s (claude stop and kill return before it exits): the
+# daemon lists it with no pid, and its process has ended.
+gone() { # login session-id pid folder
   local t0=$SECONDS
   while :; do
     unset 'AG[$1]'
     agents "$1"
-    jq -e --arg id "$2" 'any(.[]; .pid != null and .sessionId == $id)' <<<"${AG[$1]}" >/dev/null || return 0
+    if ! jq -e --arg id "$2" 'any(.[]; .pid != null and .sessionId == $id)' <<<"${AG[$1]}" >/dev/null &&
+      ! proc_alive "$3" "$4"; then
+      return 0
+    fi
     [ $((SECONDS - t0)) -lt "${TEAM_STOP_WAIT:-30}" ] || return 1
     sleep "${TEAM_POLL:-1}"
   done
 }
 
-# Takes a seat instance down as it is, busy or idle, with no hand-over asked, and idempotent. Every live session of the
-# seat goes, by its name or in its folder (a copy too); one still running TEAM_STOP_WAIT s after claude stop is killed. Returns 1 only when a session
-# still runs after the kill. Run again, it finds nothing running and changes nothing. Conversations stay: up resumes
-# each seat.
+# Takes a seat instance down as it is, busy or idle, with no hand-over asked, and idempotent: down means no process of
+# the seat runs. Every live session of the seat goes, by its name or in its folder (a copy too): claude stop; if it
+# still runs TEAM_STOP_WAIT s later, claude kill; if its process still runs after that, the process is ended (TERM, then
+# KILL). Returns 1 only when a process still runs after all of it. Run again, it finds nothing running and changes
+# nothing. Conversations stay: up resumes each seat.
 down_one() { # seat instance
-  local n d l c found="" left=0
+  local n d l c p cwd sig found="" left=0 sessions
   n=$(name_of "$1" "$2")
   d=$(dir_of "$1" "$2")
   for l in $(logins_of "$1"); do
     agents "$l"
-    for c in $(jq -r --arg n "$n" --arg d "$d" '.[] | select(.pid != null and (.name == $n or .cwd == $d)) | .sessionId' <<<"${AG[$l]}"); do
+    mapfile -t sessions < <(jq -r --arg n "$n" --arg d "$d" '.[] | select(.pid != null and (.name == $n or .cwd == $d)) | "\(.sessionId) \(.pid) \(.cwd)"' <<<"${AG[$l]}")
+    for c in "${sessions[@]}"; do
+      read -r c p cwd <<<"$c"
       found=1
-      CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${c:0:8}" >/dev/null 2>&1 || true
-      if gone "$l" "$c"; then
+      CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${c:0:8}" </dev/null >/dev/null 2>&1 || true
+      if gone "$l" "$c" "$p" "$cwd"; then
         echo "$n stopped ${c:0:8}"
         continue
       fi
-      CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude kill "${c:0:8}" >/dev/null 2>&1 || true
-      if gone "$l" "$c"; then
+      CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude kill "${c:0:8}" </dev/null >/dev/null 2>&1 || true
+      if gone "$l" "$c" "$p" "$cwd"; then
         echo "$n killed ${c:0:8} (it did not stop in ${TEAM_STOP_WAIT:-30}s)"
-      else
-        echo "$n: ${c:0:8} still runs after stop and kill"
-        left=1
+        continue
       fi
+      for sig in TERM KILL; do
+        proc_alive "$p" "$cwd" && kill -s "$sig" "$p" 2>/dev/null
+        if TEAM_STOP_WAIT=5 gone "$l" "$c" "$p" "$cwd" || ! proc_alive "$p" "$cwd"; then
+          echo "$n ended process $p of ${c:0:8} ($sig; claude stop and kill left it running)"
+          continue 2
+        fi
+      done
+      echo "$n: ${c:0:8} (process $p) still runs after stop, kill, TERM and KILL"
+      left=1
     done
   done
   [ -n "$found" ] || echo "$n not running"
