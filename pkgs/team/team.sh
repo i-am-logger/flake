@@ -25,9 +25,8 @@ MAX_AGE=${TEAM_USAGE_MAX_AGE:-21600} # seconds: auto reads no accounts file olde
 SHARED=${TEAM_SHARED:-$HOME/.claude} # what every login links to (sessions, settings.json, CLAUDE.md, projects)
 ATTACH=1
 RELINKED=" "
-HANDOFF_PROMPT="team down: write your handoff.md now (where you are, the next step, open questions); you are stopped after it."
+HANDOFF_PROMPT="team restart --fresh: write your handoff.md now (where you are, the next step, open questions); you restart as a new session from it."
 HANDOFF_FRESH=${TEAM_HANDOFF_FRESH:-600} # seconds: a handoff.md this recent counts for this stop
-HANDOFF_WAIT=${TEAM_HANDOFF_WAIT:-300}   # seconds to wait for the hand-off asked through TEAM_SEND
 FORCE=0
 FRESH=0
 LEFT=0
@@ -43,13 +42,11 @@ usage() {
 usage: team [-C <repo>] up [--no-attach] [<team>[/<member>]|lead]
        team [-C <repo>] status [<team>[/<member>]|lead]
        team [-C <repo>] attach <team>/<member>|lead [<instance>]
-       team [-C <repo>] down [--force] [<team>[/<member>]|lead]
-       team [-C <repo>] stop [<team>[/<member>]|lead]   (every seat as it is, busy too, no hand-over asked; conversations kept)
+       team [-C <repo>] down [<team>[/<member>]|lead]   (every seat as it is, busy too; conversations kept, up resumes them)
        team [-C <repo>] restart [--force|--fresh] [<team>[/<member>]|lead]
        team [-C <repo>] scale [--force] <team>/<member> <instances>
        team [-C <repo>] move [--force] <team>/<member>|lead <account@domain>
        team [-C <repo>] message-check [--commit <file> | --hook]   (the protocol: text on stdin, a commit message file, or the SendMessage hook)
-A seat is stopped only idle and after its hand-off (TEAM_SEND asks for one); --force stops it as it is.
 EOF
   exit 2
 }
@@ -418,10 +415,6 @@ ask_note() { echo "$HANDOFF_PROMPT" >"$1/handoff.ask"; }
 
 handoff_since() { [ -f "$1/handoff.md" ] && [ "$(stat -c %Y "$1/handoff.md")" -ge "$2" ]; }
 
-# Stops a seat instance only after its hand-off. A seat that is not idle is never
-# stopped. An idle one needs a handoff.md from the last HANDOFF_FRESH seconds; else it is asked for one
-# through TEAM_SEND ("$TEAM_SEND <name> <text>": no claude verb lets a script message a session) and waited
-# for up to HANDOFF_WAIT seconds. --force stops it as it is. Returns 1 when the seat is left running.
 # True once a session no longer runs, within TEAM_STOP_WAIT s (claude stop and kill return before it exits).
 gone() { # login session-id
   local t0=$SECONDS
@@ -434,11 +427,11 @@ gone() { # login session-id
   done
 }
 
-# Stops a seat instance as it is, busy or idle, with no hand-over asked, and idempotent. Every live session of the seat
-# goes, by its name or in its folder (a copy too); one still running TEAM_STOP_WAIT s after claude stop is killed.
-# Returns 1 only when a session still runs after the kill. Run again, it finds nothing running and changes nothing.
-# Conversations stay: up resumes each seat.
-stop_one() { # seat instance
+# Takes a seat instance down as it is, busy or idle, with no hand-over asked, and idempotent. Every live session of the
+# seat goes, by its name or in its folder (a copy too); one still running TEAM_STOP_WAIT s after claude stop is killed. Returns 1 only when a session
+# still runs after the kill. Run again, it finds nothing running and changes nothing. Conversations stay: up resumes
+# each seat.
+down_one() { # seat instance
   local n d l c found="" left=0
   n=$(name_of "$1" "$2")
   d=$(dir_of "$1" "$2")
@@ -465,45 +458,16 @@ stop_one() { # seat instance
   return "$left"
 }
 
-down_one() { # seat instance
-  local n d id t0 l
-  n=$(name_of "$1" "$2")
-  d=$(dir_of "$1" "$2")
+# scale and move take a seat down first; a busy one is left working unless --force, so no seat is moved or scaled away
+# mid-turn.
+down_if_idle() { # seat instance
+  local id
   id=$(running "$1" "$2")
-  [ -n "$id" ] || return 0
-  l=${id% *}
-  id=${id#* }
-  if [ "$FORCE" = 0 ]; then
-    if [ "$(status_of "$id" "$l")" != idle ]; then
-      ask_note "$d"
-      echo "$n busy: not stopped, asked in handoff.ask (it stops idle, after its hand-off; --force stops it now)"
-      return 1
-    fi
-    if ! handoff_since "$d" $(($(date +%s) - HANDOFF_FRESH)); then
-      if [ -z "${TEAM_SEND:-}" ]; then
-        ask_note "$d"
-        echo "$n has no handoff.md from the last $((HANDOFF_FRESH / 60)) min: not stopped (ask it for one, set TEAM_SEND, or --force)"
-        return 1
-      fi
-      t0=$(date +%s)
-      "$TEAM_SEND" "$n" "$HANDOFF_PROMPT" >/dev/null || {
-        echo "$n: TEAM_SEND failed: not stopped"
-        return 1
-      }
-      until handoff_since "$d" "$t0" && [ "$(unset 'AG[$l]' && status_of "$id" "$l")" = idle ]; do
-        if [ $(($(date +%s) - t0)) -ge "$HANDOFF_WAIT" ]; then
-          echo "$n wrote no hand-off in ${HANDOFF_WAIT}s: not stopped"
-          return 1
-        fi
-        sleep "${TEAM_POLL:-5}"
-      done
-    fi
+  if [ -n "$id" ] && [ "$FORCE" = 0 ] && [ "$(status_of "${id#* }" "${id% *}")" != idle ]; then
+    echo "$(name_of "$1" "$2") busy: left working (--force takes it down as it is)"
+    return 1
   fi
-  CLAUDE_CONFIG_DIR=$ACCOUNTS/$DOMAIN/$l claude stop "${id:0:8}" >/dev/null || die "claude stop ${id:0:8} ($n) failed"
-  rm -f "$d/handoff.ask"
-  unset 'AG[$l]'
-  agents "$l"
-  echo "$n stopped ${id:0:8}"
+  down_one "$1" "$2"
 }
 
 instances() { local k; k=$(get "$TEAMS/$1/seat.toml" instances); echo "${k:-1}"; }
@@ -571,7 +535,6 @@ each() { # verb filter
       case $1 in
         up) up_one "$s" "$i" ;;
         down) down_one "$s" "$i" || LEFT=1 ;;
-        stop) stop_one "$s" "$i" || LEFT=1 ;;
         restart) restart_one "$s" "$i" || LEFT=1 ;;
         status) status_one "$s" "$i" ;;
       esac
@@ -614,7 +577,7 @@ scale() { # seat n
   [[ $n =~ ^[1-9][0-9]*$ ]] || die "instances must be 1 or more, not '$n'"
   old=$(instances "$s")
   for ((i = n + 1; i <= old; i++)); do
-    down_one "$s" "$i" || die "$s instance $i is still up: instances stays $old"
+    down_if_idle "$s" "$i" || die "$s instance $i is still up: instances stays $old"
   done
   set_key "$TEAMS/$s/seat.toml" instances "$n"
   each up "$s"
@@ -625,7 +588,7 @@ move() { # seat account@domain
   [ -f "$TEAMS/$s/seat.toml" ] || die "no seat $s"
   login "$2" >/dev/null
   for ((i = 1; i <= $(instances "$s"); i++)); do
-    down_one "$s" "$i" || die "$s instance $i is still up: not moved (team up restarts any stopped here)"
+    down_if_idle "$s" "$i" || die "$s instance $i is still up: not moved (team up restarts any stopped here)"
   done
   set_key "$TEAMS/$s/seat.toml" account "\"$2\""
   each up "$s"
@@ -804,7 +767,6 @@ proto_hook() {
   ) 9>>"$TEAMS/events.lock"
 }
 
-ARGS=$*
 REPO_ARG=.
 if [ "${1:-}" = -C ]; then
   REPO_ARG=${2:?$(usage)}
@@ -828,14 +790,6 @@ while [ "${1:-}" = --force ] || [ "${1:-}" = --no-attach ] || [ "${1:-}" = --fre
   case $1 in --force) FORCE=1 ;; --fresh) FRESH=1 ;; *) ATTACH=0 ;; esac
   shift
 done
-# A seat starts only inside its repo's devenv, which brings the tools its hooks run (cue among them).
-case $cmd in
-  up | restart | move)
-    if [ -f "$REPO/devenv.nix" ] && [ "$(realpath -m "${DEVENV_ROOT:-/nonexistent}")" != "$REPO" ]; then
-      die "$cmd starts seats only inside $RNAME's devenv: run devenv shell -- team $ARGS"
-    fi
-    ;;
-esac
 case $cmd in
   up)
     bootstrap
@@ -845,7 +799,6 @@ case $cmd in
     if [ "$ATTACH" = 1 ] && { [ -n "${TEAM_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }; then attach lead 1 "${TEAM_ATTACH_WAIT:-15}"; fi
     ;;
   down) each down "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
-  stop) each stop "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
   restart) each restart "${1:-}" && [ "$LEFT" = 0 ] || exit 3 ;;
   status) each status "${1:-}" ;;
   attach) [ $# -ge 1 ] || usage && attach "$1" "${2:-1}" ;;

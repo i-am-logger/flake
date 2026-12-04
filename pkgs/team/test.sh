@@ -157,21 +157,20 @@ jq --arg c "$LEAD" '. + [{name: "demo-lead", sessionId: "e0e0e0e0-0", cwd: $c, k
 "$TEAM" -C "$R" up lead >"$T/out" 2>&1
 check "up removes a stopped session listed under the running seat's name" '! LISTED | jq -e "any(.sessionId == \"e0e0e0e0-0\")" >/dev/null && grep -q "demo-lead: removed stopped e0e0e0e0 from the list" "$T/out" && ALL | jq -e "any(.name == \"demo-lead\")" >/dev/null'
 
-# 4f. stop: every seat stops as it is, busy or idle, with no hand-over asked; a session that does
-#     not stop is killed; it returns only when nothing of the team runs; run again, it changes nothing and exits 0.
-#     Conversations are kept: up resumes each seat.
+# 4f. down: every seat goes down as it is, busy or idle, with no hand-over asked; a session that does not stop is killed; it returns only when
+#     nothing of the team runs; run again, it changes nothing and exits 0. Conversations are kept: up resumes each seat.
 f=$(grep -l '"demo-lead"' "$TEAM_ACCOUNTS"/*/*/agents.json)
 jq 'map(if .name == "demo-lead" then .status = "busy" else . end)' "$f" >"$f.n" && mv "$f.n" "$f"
 lead_id=$(ALL | jq -r '[.[] | select(.name == "demo-lead")][0].sessionId')
-if "$TEAM" -C "$R" stop >"$T/out" 2>&1; then rc=0; else rc=$?; fi
-check "stop exits 0 and stops every seat, a busy one too, with no hand-over asked" '[ "$rc" = 0 ] && [ "$(ALL | jq "[.[] | select(.name | startswith(\"demo-\"))] | length")" = 0 ] && grep -q "demo-lead stopped ${lead_id:0:8}" "$T/out" && [ ! -f "$LEAD/handoff.ask" ]'
-if "$TEAM" -C "$R" stop >"$T/out" 2>&1; then rc=0; else rc=$?; fi
-check "stop run again changes nothing and exits 0" '[ "$rc" = 0 ] && grep -q "demo-lead not running" "$T/out" && ! grep -q " stopped " "$T/out"'
+if "$TEAM" -C "$R" down >"$T/out" 2>&1; then rc=0; else rc=$?; fi
+check "down exits 0 and takes every seat down, a busy one too, with no hand-over asked" '[ "$rc" = 0 ] && [ "$(ALL | jq "[.[] | select(.name | startswith(\"demo-\"))] | length")" = 0 ] && grep -q "demo-lead stopped ${lead_id:0:8}" "$T/out" && [ ! -f "$LEAD/handoff.ask" ]'
+if "$TEAM" -C "$R" down >"$T/out" 2>&1; then rc=0; else rc=$?; fi
+check "down run again changes nothing and exits 0" '[ "$rc" = 0 ] && grep -q "demo-lead not running" "$T/out" && ! grep -q " stopped " "$T/out"'
 "$TEAM" -C "$R" up --no-attach >"$T/out" 2>&1
-check "up after stop resumes the seats' own conversations" 'grep -q "demo-lead resumed ${lead_id:0:8}" "$T/out"'
+check "up after down resumes the seats' own conversations" 'grep -q "demo-lead resumed ${lead_id:0:8}" "$T/out"'
 lead_id=$(ALL | jq -r '[.[] | select(.name == "demo-lead")][0].sessionId')
-if STUB_STOP_NOOP=1 TEAM_STOP_WAIT=1 "$TEAM" -C "$R" stop lead >"$T/out" 2>&1; then rc=0; else rc=$?; fi
-check "a session that does not stop is killed, and stop still ends with it stopped" '[ "$rc" = 0 ] && grep -q "|kill ${lead_id:0:8}$" "$STUB_LOG" && ! ALL | jq -e "any(.name == \"demo-lead\")" >/dev/null'
+if STUB_STOP_NOOP=1 TEAM_STOP_WAIT=1 "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then rc=0; else rc=$?; fi
+check "a session that does not stop is killed, and down still ends with it stopped" '[ "$rc" = 0 ] && grep -q "|kill ${lead_id:0:8}$" "$STUB_LOG" && ! ALL | jq -e "any(.name == \"demo-lead\")" >/dev/null'
 "$TEAM" -C "$R" up --no-attach >/dev/null 2>&1
 
 # 5. Scale down stops the extra instance and writes instances.
@@ -198,32 +197,23 @@ touch "$C/handoff.md"
 "$TEAM" -C "$R" up engineering/core >/dev/null
 check "an auto seat resumes on the login with the least use" 'tail -1 "$STUB_LOG" | grep -qE "^$A/login1\|$C\|--bg --resume "'
 
-# 7c. Hand-off first: a busy seat is never stopped; an idle one only after a fresh handoff.md,
-#     asked for through TEAM_SEND and waited for; --force stops it as it is. The status is claude agents --json's.
+# 7c. down takes a seat down whatever its state and its hand-over; move and scale still leave a busy seat working
+#     unless --force. The status is claude agents --json's.
 setst() { for f in "$TEAM_ACCOUNTS"/*/*/agents.json; do jq --arg n "$1" --arg s "$2" 'map(if .name == $n then .status = $s else . end)' "$f" >"$f.n" && mv "$f.n" "$f"; done; }
 running() { jq -e --arg n "$1" 'any(.name == $n)' <(ALL) >/dev/null; }
-touch "$LEAD/handoff.md"
 setst demo-lead busy
-if "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then no "down refuses a busy seat"; else
-  check "down leaves a busy seat running, even with a fresh hand-off" 'running demo-lead && grep -q "demo-lead busy: not stopped" "$T/out"'; fi
-check "a skipped seat gets a hand-off note in its folder" 'grep -q "write your handoff.md" "$LEAD/handoff.ask"'
 if "$TEAM" -C "$R" move lead login2@example.com >"$T/out" 2>&1; then no "move refuses a busy seat"; else
-  check "move leaves a busy seat where it is" 'running demo-lead && grep -q "^account = \"login1@example.com\"$" "$LEAD/seat.toml"'; fi
-setst demo-lead idle
+  check "move leaves a busy seat where it is" 'running demo-lead && grep -q "^account = \"login1@example.com\"$" "$LEAD/seat.toml" && grep -q "demo-lead busy: left working" "$T/out"'; fi
 touch -d '1 hour ago' "$LEAD/handoff.md"
-if "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then no "down refuses an idle seat with no fresh hand-off"; else
-  check "an idle seat with an old hand-off and no sender stays up" 'running demo-lead && grep -q "no handoff.md from the last" "$T/out"'; fi
-printf '#!%s\necho "$1|$2" >>"%s"\n' "$(command -v bash)" "$T/sent" >"$T/bin/send-silent"
-printf '#!%s\necho "$1|$2" >>"%s"\ntouch "%s/handoff.md"\n' "$(command -v bash)" "$T/sent" "$LEAD" >"$T/bin/send-answers"
-chmod +x "$T/bin/send-silent" "$T/bin/send-answers"
-if TEAM_SEND=send-silent TEAM_HANDOFF_WAIT=1 TEAM_POLL=0.2 "$TEAM" -C "$R" down lead >"$T/out" 2>&1; then no "no hand-off in time: not stopped"; else
-  check "asked through TEAM_SEND, no hand-off in time: left up" 'running demo-lead && grep -q "^demo-lead|team down: write your handoff.md" "$T/sent" && grep -q "wrote no hand-off in 1s" "$T/out"'; fi
-TEAM_SEND=send-answers TEAM_POLL=0.2 "$TEAM" -C "$R" down lead >"$T/out" 2>&1 || no "down after the hand-off exits 0: $(cat "$T/out")"
-check "a seat that writes its hand-off when asked is then stopped" '! running demo-lead && grep -q "demo-lead stopped" "$T/out"'
+"$TEAM" -C "$R" down lead >"$T/out" 2>&1 || no "down of a busy seat with an old hand-off exits 0: $(cat "$T/out")"
+check "down takes a busy seat with an old hand-off down" '! running demo-lead && grep -q "demo-lead stopped" "$T/out"'
 "$TEAM" -C "$R" up lead >/dev/null
-setst demo-lead busy
-"$TEAM" -C "$R" down --force lead >/dev/null 2>&1 || no "down --force exits 0"
-check "--force stops a busy seat" '! running demo-lead'
+setst demo-lead idle
+rm -f "$LEAD/handoff.md"
+"$TEAM" -C "$R" down lead >"$T/out" 2>&1 || no "down of an idle seat with no hand-off exits 0: $(cat "$T/out")"
+check "down takes an idle seat with no hand-off down" '! running demo-lead'
+"$TEAM" -C "$R" up lead >/dev/null
+touch "$LEAD/handoff.md"
 
 # 7d. A running seat that lost its name (a resumed seat can show another title) is still
 #     found by its folder, and up leaves it alone instead of starting or resuming a second one.
@@ -489,17 +479,12 @@ check "TEAM_ORGS is read before the orgs file" 'grep -q "org .example-org. is no
 TEAM_ORGS_FILE=$T/none "$TEAM" -C "$R" status >"$T/out" 2>&1 || true
 check "with neither, team stops naming both" 'grep -q "set TEAM_ORGS or write $T/none" "$T/out"'
 
-# 20. With a devenv.nix, a seat starts or restarts only inside the repo's devenv; status, attach and stop run anywhere.
+# 20. team knows nothing of devenv: with a devenv.nix in the repo and no devenv entered, up, down and restart all run.
 printf 'login1@example\t10\tx\nlogin2@example\t10\tx\n' >"$TEAM_USAGE"
 touch "$R/devenv.nix"
-if DEVENV_ROOT='' "$TEAM" -C "$R" up --no-attach >"$T/out" 2>&1; then no "up outside the devenv is refused"; else
-  check "up outside the devenv is refused, naming devenv shell" 'grep -qF "devenv shell -- team" "$T/out"'; fi
-if DEVENV_ROOT=$T "$TEAM" -C "$R" restart lead >"$T/out" 2>&1; then no "restart outside the devenv is refused"; else
-  check "restart outside the devenv is refused, naming devenv shell" 'grep -qE "devenv shell -- team .*restart lead" "$T/out"'; fi
-if DEVENV_ROOT=$R "$TEAM" -C "$R" up --no-attach >"$T/out" 2>&1; then ok "up inside the devenv works"; else no "up inside the devenv works: $(cat "$T/out")"; fi
-if DEVENV_ROOT='' "$TEAM" -C "$R" status >"$T/out" 2>&1; then ok "status works outside the devenv"; else no "status outside: $(cat "$T/out")"; fi
-if DEVENV_ROOT='' "$TEAM" -C "$R" attach lead >"$T/out" 2>&1; then ok "attach works outside the devenv"; else no "attach outside: $(cat "$T/out")"; fi
-if DEVENV_ROOT='' "$TEAM" -C "$R" stop >"$T/out" 2>&1; then ok "stop works outside the devenv"; else no "stop outside: $(cat "$T/out")"; fi
+if DEVENV_ROOT='' "$TEAM" -C "$R" up --no-attach >"$T/out" 2>&1; then ok "up runs with no devenv entered"; else no "up with no devenv entered: $(cat "$T/out")"; fi
+if DEVENV_ROOT='' "$TEAM" -C "$R" restart lead >"$T/out" 2>&1; then ok "restart runs with no devenv entered"; else no "restart with no devenv entered: $(cat "$T/out")"; fi
+if DEVENV_ROOT='' "$TEAM" -C "$R" down >"$T/out" 2>&1; then ok "down runs with no devenv entered"; else no "down with no devenv entered: $(cat "$T/out")"; fi
 rm "$R/devenv.nix"
 
 exit $fail
