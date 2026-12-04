@@ -679,11 +679,7 @@
       }
     },
     "team": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
+      "flake": false,
       "locked": {
         "lastModified": 1796350726,
         "narHash": "sha256-+jZb6eqZMO7cGMIx2IiKprhD7tUNo2sCQrxaMbCNbr0=",

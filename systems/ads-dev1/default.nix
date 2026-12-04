@@ -366,8 +366,8 @@ mynixos.lib.mkSystem {
     # team (the flake's team input): a repo's .ai/teams seats as background sessions, on PATH under ~/Code; also in
     # logger's profile, so the seats' protocol hook names one stable path (/etc/profiles/per-user/logger/bin/team).
     ({ pkgs, ... }: {
-      my.users.logger.apps.dev.tools.devenv.workspace.extraPackages = [ team.packages.x86_64-linux.default ];
-      home-manager.users.logger.home.packages = [ team.packages.x86_64-linux.default ];
+      my.users.logger.apps.dev.tools.devenv.workspace.extraPackages = [ (pkgs.callPackage "${team}/package.nix" { }) ];
+      home-manager.users.logger.home.packages = [ (pkgs.callPackage "${team}/package.nix" { }) ];
     })
     # prompt-terms (pkgs/prompt-terms): the UserPromptSubmit hook that looks up a message's uncommon
     # words in the docs, team files, decisions, memory and conversations (decisions/0296 Changes 12-03).

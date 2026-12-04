@@ -26,10 +26,10 @@
       };
     };
     # team: a repo's .ai/teams seats as background Claude sessions, from its own repo. Pinned by commit
-    # on its main line; the package is its default.
+    # on its main line; not a flake: the package is its package.nix.
     team = {
       url = "git+file:///home/logger/Code/logger/team?rev=1083428d215a1757b7cc70065c8867a2407323b6"; # the local checkout
-      inputs.nixpkgs.follows = "nixpkgs";
+      flake = false;
     };
     # One nixpkgs for everything here: mynixos's. A follows adds no lock node,
     # so the lock keeps a single nixpkgs (baud's own pins aside).
